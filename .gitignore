@@ -1,0 +1,4 @@
+node_modules
+dist
+# Originals of the models: large, and not ours to hand out. See README.
+/models

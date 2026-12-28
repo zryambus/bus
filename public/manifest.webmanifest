@@ -1,0 +1,1 @@
+{ "name": "Автобус", "short_name": "Автобус", "start_url": ".", "display": "fullscreen", "orientation": "landscape", "background_color": "#bfe3f7", "theme_color": "#bfe3f7", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

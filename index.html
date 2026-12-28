@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<!-- Авторы и лицензии моделей: https://github.com/zryambus/bus#авторы-моделей -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#bfe3f7">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<title>Автобус</title>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="controls" hidden>
+  <button id="horn" class="big" aria-label="Гудок"><svg viewBox="0 0 64 64"><path d="M10 26h10l22-13v38L20 38H10z" fill="#fff"/><path d="M48 24q6 8 0 16M53 18q11 14 0 28" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg></button>
+  <button id="doors" class="big huge" aria-label="Двери"><svg viewBox="0 0 64 64"><rect x="9" y="7" width="46" height="50" rx="5" fill="#17324a"/><g class="leaf l"><rect x="12" y="10" width="19" height="44" rx="2" fill="#fff"/><rect x="16" y="15" width="11" height="24" rx="2" fill="#8fd0f5"/></g><g class="leaf r"><rect x="33" y="10" width="19" height="44" rx="2" fill="#fff"/><rect x="37" y="15" width="11" height="24" rx="2" fill="#8fd0f5"/></g></svg></button>
+  <button id="go" class="big" aria-label="Поехали"><svg viewBox="0 0 64 64"><path d="M10 26h22V13l23 19-23 19V38H10z" fill="#fff" stroke="#fff" stroke-width="4" stroke-linejoin="round"/></svg></button>
+</div>
+<button id="mute" aria-label="Звук (удерживать)" hidden>🔊</button>
+<button id="home" aria-label="Выбрать автобус" hidden><svg viewBox="0 0 64 64"><rect x="6" y="16" width="52" height="29" rx="6" fill="#f2b632"/><path d="M11 22h12v10H11zM26 22h12v10H26zM41 22h12v10H41z" fill="#17324a"/><circle cx="19" cy="46" r="6.5" fill="#222"/><circle cx="45" cy="46" r="6.5" fill="#222"/></svg></button>
+<div id="start">
+  <button data-bus="roaz" aria-label="Автобус РоАЗ"><img src="/buses/roaz.webp" alt="" draggable="false"><b class="route"></b><span class="spin"></span></button>
+  <button data-bus="ziu" aria-label="Троллейбус ЗиУ-9"><img src="/buses/ziu.webp" alt="" draggable="false"><b class="route"></b><span class="spin"></span></button>
+  <button data-bus="liaz" aria-label="Автобус ЛиАЗ-677"><img src="/buses/liaz.webp" alt="" draggable="false"><b class="route"></b><span class="spin"></span></button>
+  <button data-bus="crafter" aria-label="Маршрутка Фольксваген Крафтер"><img src="/buses/crafter.webp" alt="" draggable="false"><b class="route"></b><span class="spin"></span></button>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
