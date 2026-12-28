@@ -8,7 +8,8 @@ import { CROSSWALK_AT, STOP_GAP, StopView, THEMES, World } from './world'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = $<HTMLCanvasElement>('view')
-const ui = { controls: $('controls'), doors: $('doors'), go: $('go'), horn: $('horn'), mute: $('mute'), home: $('home'), start: $('start') }
+const ui = { controls: $('controls'), doors: $('doors'), go: $('go'), horn: $('horn'), mute: $('mute'), home: $('home'), start: $('start'),
+  dash: $('dash'), wipers: $('wipers'), head: $('head'), blink: $('blink'), cabin: $('cabin') }
 
 // ---------- scene ----------
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
@@ -35,6 +36,8 @@ const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 160)
 let pixelRatio = Math.min(devicePixelRatio, 2)
 let bus: Bus | undefined
 let people: Passengers
+let face = 0 // 1: the camera stands before the bus and shows the windscreen
+let faceFor = 0 // and stays there for so many seconds
 let look = 0 // 0: the doors are in view, 1: moved forward to show the crosswalk
 function resize() {
   const w = innerWidth, h = innerHeight
@@ -53,7 +56,13 @@ function aim() {
   const dist = Math.max(span / 2 / (tan * camera.aspect), portrait ? 0 : 6.2 / 2 / tan) + 1.3
   const z = (portrait ? bus?.portraitZ ?? -4.3 : view.z) - (portrait ? 4 : view.ahead) * THREE.MathUtils.smoothstep(look, 0, 1)
   camera.position.set(dist * 0.95, 2.2 + dist * 0.11, z - dist * 0.2)
-  camera.lookAt(0, portrait ? 1.1 : 1.0, z)
+  const target = new THREE.Vector3(0, portrait ? 1.1 : 1.0, z)
+  if (face > 0 && bus) {
+    const k = THREE.MathUtils.smoothstep(face, 0, 1), far = portrait ? 1.75 : 1
+    camera.position.lerp(new THREE.Vector3(0.9 * far, 2.2, bus.front - 7.4 * far), k)
+    target.lerp(new THREE.Vector3(0, portrait ? 1.2 : 1.45, bus.front), k)
+  }
+  camera.lookAt(target)
   camera.updateProjectionMatrix()
 }
 addEventListener('resize', resize)
@@ -122,6 +131,7 @@ function shake(b: HTMLElement) {
 }
 
 function pressDoors(doors: Door[], open = !doors.some(d => d.wantOpen)) {
+  faceFor = 0 // back to the doors
   if (phase === 'driving' || phase === 'crossing') {
     sound.nope()
     return shake(ui.doors)
@@ -132,6 +142,7 @@ function pressDoors(doors: Door[], open = !doors.some(d => d.wantOpen)) {
 }
 
 function pressGo() {
+  faceFor = 0
   if (phase === 'driving') {
     sound.nope()
     return shake(ui.go)
@@ -153,6 +164,13 @@ function pressGo() {
 function pressHorn() {
   sound.horn()
   if (phase === 'crossing') crossing.waveAll()
+}
+
+function pressWipers() {
+  bus!.gear.startWipers()
+  sound.click()
+  sound.splash()
+  faceFor = 4.2
 }
 
 const crosswalkStop = () => crosswalk - CROSSWALK_GAP + bus!.front
@@ -232,11 +250,22 @@ function step(dt: number) {
   bus.update(dt, speed, accel)
   people.update(dt, phase === 'stopped' || phase === 'leaving', view(stopIndex).group)
   sound.setEngine(speed / VMAX)
+  faceFor = Math.max(0, faceFor - dt)
+  if (face !== (faceFor > 0 ? 1 : 0)) {
+    face = THREE.MathUtils.clamp(face + (faceFor > 0 ? dt / 0.9 : -dt / 1.1), 0, 1)
+    aim()
+  }
 }
 
 function updateUi() {
   if (!bus) return
   const stopped = phase === 'stopped', open = mainDoors().some(d => d.wantOpen), settled = people.settled
+  const gear = bus.gear
+  ui.wipers.classList.toggle('on', gear.wiping)
+  ui.head.classList.toggle('on', gear.head)
+  ui.blink.classList.toggle('on', gear.blinking)
+  ui.blink.classList.toggle('lit', gear.blinkLit)
+  ui.cabin.classList.toggle('on', gear.cabin)
   ui.doors.classList.toggle('open', open)
   ui.doors.classList.toggle('dim', phase === 'driving' || phase === 'crossing')
   ui.go.classList.toggle('dim', phase !== 'stopped' && !(phase === 'crossing' && free))
@@ -260,6 +289,10 @@ button(ui.doors, () => pressDoors(mainDoors()))
 button(ui.go, pressGo)
 button(ui.horn, pressHorn)
 button(ui.home, showPicker)
+button(ui.wipers, pressWipers)
+button(ui.head, () => { bus!.gear.head = !bus!.gear.head; sound.click() })
+button(ui.blink, () => { bus!.gear.toggleBlinkers(); sound.click() })
+button(ui.cabin, () => { bus!.gear.cabin = !bus!.gear.cabin; sound.click() })
 
 const ray = new THREE.Raycaster()
 canvas.addEventListener('pointerdown', e => {
@@ -298,13 +331,13 @@ function showPicker() {
   speed = 0
   sound.setEngine(0)
   ui.start.hidden = false
-  ui.controls.hidden = ui.mute.hidden = ui.home.hidden = true
+  ui.controls.hidden = ui.dash.hidden = ui.mute.hidden = ui.home.hidden = true
 }
 
 function play() {
   started = true
   ui.start.hidden = true
-  ui.controls.hidden = ui.mute.hidden = ui.home.hidden = false
+  ui.controls.hidden = ui.dash.hidden = ui.mute.hidden = ui.home.hidden = false
   void keepAwake()
 }
 
@@ -319,7 +352,9 @@ function replaceBus(next: Bus) {
   crossed = true
   announced = false
   crosswalk = -1000
-  look = 0
+  look = face = faceFor = 0
+  bus.gear.onBlink = lit => sound.blink(lit)
+  bus.gear.onSwish = up => sound.swish(up)
   travel = stopIndex * STOP_GAP - 28
   prepareStop(stopIndex)
   resize()

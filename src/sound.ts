@@ -162,6 +162,27 @@ export class Sound {
     this.tone(0.13, f * 1.2, 0.17, 0.13, { type: 'triangle', to: f * 1.7, attack: 0.015 });
   }
 
+  /** Any switch on the dashboard. */
+  click(): void {
+    this.hiss(null, 0, 0.04, 0.22, 2400, { q: 2.5, attack: 0.003 });
+    this.tone(0, 190, 0.05, 0.08, { to: 120, attack: 0.003 });
+  }
+
+  /** The relay of the turn signals: tick when lit, tock when dark. */
+  blink(lit: boolean): void {
+    this.tone(0, lit ? 1050 : 760, 0.045, 0.07, { type: 'triangle', attack: 0.003 });
+    this.hiss(null, 0, 0.03, 0.09, lit ? 3200 : 2200, { q: 3, attack: 0.002 });
+  }
+
+  splash(): void {
+    this.hiss(null, 0, 0.5, 0.2, 2600, { to: 4200, q: 0.8, attack: 0.05 });
+  }
+
+  /** One pass of the wipers over the glass. */
+  swish(up: boolean): void {
+    this.hiss(null, 0, 0.5, 0.13, up ? 700 : 1100, { to: up ? 1100 : 700, q: 1.4, attack: 0.15 });
+  }
+
   brakeHiss(): void {
     this.hiss(null, 0, 0.35, 0.2, 4200, { to: 3000, q: 0.9, attack: 0.02 });
   }

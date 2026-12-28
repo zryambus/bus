@@ -1,27 +1,12 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { Gear, type GearSpec } from './gear'
+import { Pivot } from './pivot'
 import { makeSign, type Sign } from './signs'
 
 const UP = new THREE.Vector3(0, 1, 0)
 const RIGHT = new THREE.Vector3(1, 0, 0)
 const DOOR_TIME = 1.0
-
-/** A node of the model turned around an axis given in bus space, whatever its rest pose is. */
-class Pivot {
-  private rest: THREE.Quaternion
-  private parent = new THREE.Quaternion()
-  private inv = new THREE.Quaternion()
-  private q = new THREE.Quaternion()
-  constructor(private node: THREE.Object3D, private axis: THREE.Vector3) {
-    this.rest = node.quaternion.clone()
-    node.parent!.getWorldQuaternion(this.parent) // the bus is still at identity here
-    this.inv.copy(this.parent).invert()
-  }
-  set(angle: number) {
-    this.q.setFromAxisAngle(this.axis, angle)
-    this.node.quaternion.copy(this.inv).multiply(this.q).multiply(this.parent).multiply(this.rest)
-  }
-}
 
 /** Adds code after the texture lookup, with the undeformed vertex position available as vRaw. */
 function withRawPosition(mat: THREE.Material, code: string) {
@@ -64,6 +49,7 @@ interface Spec {
   url: string
   route: string
   signs: Sign[]
+  gear: GearSpec
   ground: number // added to the height of the model
   z: [front: number, back: number]
   wheelRadius: number
@@ -142,7 +128,13 @@ function setupRoaz(model: THREE.Object3D, aniso: number) {
       mat.transparent = true
       mat.depthWrite = true
       m.renderOrder = 2 // glass is part of the body: draw it after everything inside
-      withRawPosition(mat, 'if (diffuseColor.a < 0.2) diffuseColor = vec4(0.05, 0.09, 0.11, 0.2);')
+      // The painted wipers go away: on the paint below the windscreen and on the glass; real ones move there.
+      withRawPosition(mat, `
+        if (vRaw.z < -5.9 && vRaw.x > -0.97 && vRaw.x < 0.87) {
+          if (vRaw.y > -0.49 && vRaw.y < -0.305) diffuseColor = vec4(0.6, 0.565, 0.49, 1.0);
+          if (vRaw.y > -0.25 && vRaw.y < -0.05) diffuseColor.a = 0.0;
+        }
+        if (diffuseColor.a < 0.2) diffuseColor = vec4(0.05, 0.09, 0.11, 0.2);`)
     }
     if (mat.name === 'Roaz5236_Interior') {
       // The inner lining lost the transparency of its window panes in the export: cut the panes out.
@@ -162,6 +154,13 @@ const SPECS: Record<BusId, Spec> = {
       { at: [1.262, 2.75, -4.1], size: [1.56, 0.44], facing: 'side', look: 'led' },
       { at: [0, 2.78, -6.185], size: [2.2, 0.4], facing: 'front', tilt: 0.07, bend: 0.12, look: 'led' },
     ],
+    gear: {
+      wipers: [
+        { at: [0.82, 1.33, -6.3], tip: [-0.08, 1.56, -6.27], sweep: 1.3, lean: 0.05 },
+        { at: [-0.92, 1.33, -6.27], tip: [-0.02, 1.5, -6.29], sweep: -1.3, lean: 0.05 },
+      ],
+      head: [0.99, 0.84, -6.2], blinkers: [[1.1, 0.98, -6.12], [1.3, 1.05, -5], [1.28, 1.05, 5.9]], cabin: [1.12, 0.5, 2.6, -5.85, 5.8],
+    },
     url: 'models/roaz.glb', ground: 1.71, z: [-6.3, 6.05], wheelRadius: 0.575,
     wheels: ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'],
     floor: [[1.2, 0.48]],
@@ -181,6 +180,13 @@ const SPECS: Record<BusId, Spec> = {
       { at: [1.432, 2.8, -3.75], size: [0.8, 0.52], facing: 'side', tilt: 0.04, look: 'plate' },
       { at: [0, 3.16, -6.835], size: [1.37, 0.28], facing: 'front', look: 'paper', ends: ['ТЦ «Мадагаскар»', 'магазин «Звёздный»'] },
     ],
+    gear: {
+      wipers: [
+        { node: 'wiper_R', at: [0.74, 1.62, -6.83], tip: [0.17, 2.46, -6.83], sweep: 1, lean: 0 },
+        { node: 'wiper_L', at: [-0.74, 1.62, -6.83], tip: [-0.17, 2.46, -6.83], sweep: -1, lean: 0 },
+      ],
+      head: [0.9, 1.15, -6.95], blinkers: [[1.2, 1.15, -6.9], [1.46, 1.3, -6.35], [1.4, 1.15, 6.9]], cabin: [1.3, 0.5, 3.05, -6.5, 6.6],
+    },
     url: 'models/ziu.glb', ground: 0, z: [-6.9, 7.05], wheelRadius: 0.65, wheels: WHEELS,
     floor: [[0.6, 0.97], [0.75, 0.7], [0.95, 0.7], [1.1, 0.44], [1.35, 0.44]],
     spots: [-3.9, -2.9, -1.9, 0.6, 1.5, 2.4, 3.3, -0.7],
@@ -206,6 +212,13 @@ const SPECS: Record<BusId, Spec> = {
       { at: [1.24, 2.45, -2.85], size: [0.72, 0.46], facing: 'side', tilt: 0.03, look: 'plate' },
       { at: [0, 2.55, -4.655], size: [0.46, 0.27], facing: 'front', tilt: 0.24, look: 'plate' },
     ],
+    gear: {
+      wipers: [
+        { node: 'wiper_R', at: [0.525, 1.57, -4.91], tip: [0.17, 2.24, -4.72], sweep: 1.05, lean: 0.25 },
+        { node: 'wiper_L', at: [-0.525, 1.57, -4.91], tip: [-0.17, 2.24, -4.72], sweep: -1.05, lean: 0.25 },
+      ],
+      head: [0.945, 0.91, -5.05], blinkers: [[0.8, 1.25, -4.98], [1.26, 1.25, -4.55], [1.24, 1, 5.5]], cabin: [1.1, 0.5, 2.6, -4.4, 5.2],
+    },
     url: 'models/liaz.glb', ground: 0, z: [-5.06, 5.62], wheelRadius: 0.485, wheels: WHEELS,
     floor: [[0.45, 1.02], [0.6, 0.71], [0.85, 0.71], [1, 0.45], [1.2, 0.45]],
     spots: [0.3, 1.1, 1.9, 2.7, -0.5, -2.6, 3.4, -1.4],
@@ -231,6 +244,13 @@ const SPECS: Record<BusId, Spec> = {
       { at: [0.868, 2.23, -0.8], size: [0.72, 0.35], facing: 'side', tilt: 0.24, look: 'yellow' },
       { at: [0.45, 1.63, -2.595], size: [0.42, 0.28], facing: 'front', tilt: 0.85, look: 'yellow' },
     ],
+    gear: {
+      wipers: [
+        { node: 'wiper_R', at: [0.035, 1.35, -2.94], tip: [0.86, 1.43, -2.72], sweep: -1.35, lean: 0.85 },
+        { node: 'wiper_L', at: [-0.72, 1.35, -2.845], tip: [0.14, 1.42, -2.84], sweep: -1.35, lean: 0.85 },
+      ],
+      head: [0.74, 0.99, -3.45], blinkers: [[0.86, 1, -3.3], [1, 1.2, -2.7], [0.95, 1.1, 3.6]], cabin: [0.78, 0.5, 2.1, -1.95, 3.4],
+    },
     url: 'models/crafter.glb', ground: 0, z: [-3.71, 3.7], wheelRadius: 0.343, wheels: WHEELS,
     floor: [[0.35, 0.77], [0.5, 0.57], [0.75, 0.57], [0.85, 0.43], [0.95, 0.43]],
     spots: [0.9, 0.2, 1.6, 2.3],
@@ -265,6 +285,7 @@ export class Bus {
   readonly portraitZ: number
   readonly view: { span: number; z: number; ahead: number }
   readonly aisle: number
+  readonly gear: Gear
   private wheels: Pivot[]
   private roll = 0
   private pitch = 0
@@ -316,6 +337,7 @@ export class Bus {
       door.main = !d.extra
       this.doors.push(door)
     }
+    this.gear = new Gear(this.body, spec.gear, node)
     for (const s of spec.signs) this.body.add(makeSign(spec.route, s, aniso))
     this.wheels = spec.wheels.map(n => new Pivot(node(n), RIGHT))
     if (id === 'ziu') {
@@ -357,6 +379,7 @@ export class Bus {
   update(dt: number, speed: number, accel: number) {
     this.t += dt
     for (const d of this.doors) d.update(dt)
+    this.gear.update(dt)
     this.roll = (this.roll + (speed * dt) / this.spec.wheelRadius) % (Math.PI * 2)
     for (const w of this.wheels) w.set(-this.roll)
     // Suspension: the body nods when braking and trembles with the engine.

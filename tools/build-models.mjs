@@ -25,6 +25,8 @@ function components(pos, index) {
   return i => find(weld[index[i * 3]])
 }
 
+const inside = (lo, hi, a, b) => [0, 1, 2].every(i => lo[i] > a[i] && hi[i] < b[i])
+
 const only = process.argv.slice(2)
 async function build(spec) {
   if (only.length && !only.some(n => spec.out.includes(n))) return
@@ -152,10 +154,13 @@ await build({
     ...pair(2, -1.54, -1.14, -0.29, 0.12), ...pair(3, 4.14, 4.54, 5.4, 5.8),
     { name: 'wheel_FR', at: [1.23, 0.65, -4.17] }, { name: 'wheel_FL', at: [-1.23, 0.65, -4.17] },
     { name: 'wheel_RR', at: [1.23, 0.65, 2.83] }, { name: 'wheel_RL', at: [-1.23, 0.65, 2.83] },
+    { name: 'wiper_R', at: [0.74, 1.62, -6.83] }, { name: 'wiper_L', at: [-0.74, 1.62, -6.83] },
     { name: 'pole_R', at: [0.31, 3.71, -0.1] }, { name: 'pole_L', at: [-0.31, 3.71, -0.1] },
   ],
-  assign(path) {
+  assign(path, lo, hi) {
     if (path.some(n => ZIU_SKIP.test(n))) return null
+    if (inside(lo, hi, [0.1, 1.55, -6.9], [0.8, 2.52, -6.78])) return 'wiper_R'
+    if (inside(lo, hi, [-0.8, 1.55, -6.9], [-0.1, 2.52, -6.78])) return 'wiper_L'
     for (const n of path) {
       if (ZIU_DOORS[n]) return ZIU_DOORS[n]
       const w = /^(right|left)_(front|rear)_wheel/.exec(n)
@@ -177,10 +182,12 @@ await build({
   nodes: [
     ...lpair(1, LIAZ_DOORS[0]), ...lpair(2, LIAZ_DOORS[1]),
     { name: 'wheel_FR', at: [1.1, 0.485, -2.785] }, { name: 'wheel_FL', at: [-1.1, 0.485, -2.785] },
+    { name: 'wiper_R', at: [0.525, 1.57, -4.91] }, { name: 'wiper_L', at: [-0.525, 1.57, -4.91] },
     { name: 'wheel_RR', at: [1.1, 0.485, 2.485] }, { name: 'wheel_RL', at: [-1.1, 0.485, 2.485] },
   ],
   assign(path, lo, hi) {
     const z = (lo[2] + hi[2]) / 2, x = (lo[0] + hi[0]) / 2
+    if (/Wipers/.test(path[0])) return x > 0 ? 'wiper_R' : 'wiper_L'
     if (/Tires|Disk/.test(path[0])) return `wheel_${z < 0 ? 'F' : 'R'}${x > 0 ? 'R' : 'L'}`
     if (/Corpus|BodyDetals|_Glass/.test(path[0]) && lo[0] > 1.17 && hi[0] < 1.245 && lo[1] > 0.41 && hi[1] < 2.52)
       for (const [i, d] of LIAZ_DOORS.entries()) {
@@ -218,6 +225,7 @@ await build({
     { name: 'slide_1', at: at(-0.7, 1.03, 0.36) },
     { name: 'door_front', at: at(-0.75, 1, 1.85) },
     { name: 'door_back_R', at: at(-0.67, 1, -2.63) }, { name: 'door_back_L', at: at(0.67, 1, -2.63) },
+    { name: 'wiper_R', at: [0.035, 1.35, -2.94] }, { name: 'wiper_L', at: [-0.72, 1.35, -2.845] },
     { name: 'wheel_FR', at: at(-0.69, 0.26, 2.05) }, { name: 'wheel_FL', at: at(0.69, 0.26, 2.05) },
     { name: 'wheel_RR', at: at(-0.69, 0.26, -1.3) }, { name: 'wheel_RL', at: at(0.69, 0.26, -1.3) },
   ],
@@ -229,6 +237,8 @@ await build({
     if (/backRightDoorAction/.test(p)) return 'door_back_R'
     if (/backLeftDoorAction/.test(p)) return 'door_back_L'
     if (/wheel(Logo)?[_\d]/.test(p)) return `wheel_${lo[2] + hi[2] < 0 ? 'F' : 'R'}${lo[0] + hi[0] > 0 ? 'R' : 'L'}`
+    if (inside(lo, hi, [0, 1.3, -3], [0.88, 1.46, -2.68])) return 'wiper_R'
+    if (inside(lo, hi, [-0.76, 1.3, -2.92], [0.16, 1.46, -2.8])) return 'wiper_L'
     // No seats on the door side: passengers stand there, in full view.
     if (/Salon_seats/.test(p) && lo[0] > 0.12) return null
     if (Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) < 0.035) return null
