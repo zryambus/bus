@@ -146,7 +146,7 @@ function setupRoaz(model: THREE.Object3D, aniso: number) {
   })
 }
 
-export type BusId = 'roaz' | 'ziu' | 'liaz' | 'crafter'
+export type BusId = 'roaz' | 'ziu' | 'liaz' | 'crafter' | 'kamaz'
 const SPECS: Record<BusId, Spec> = {
   roaz: {
     route: '45',
@@ -237,6 +237,37 @@ const SPECS: Record<BusId, Spec> = {
       { z: -1.41, width: 1.35, pass: -1.74, leaves: fold(1) },
       { z: 4.29, width: 1.35, pass: 3.96, leaves: fold(2) },
     ],
+  },
+  kamaz: {
+    route: '101',
+    signs: [ // over the displays painted on the model
+      { at: [1.216, 2.58, -3.2], size: [1.5, 0.32], facing: 'side', look: 'led' },
+      { at: [0, 2.56, -5.79], size: [1.7, 0.3], facing: 'front', tilt: 0.05, look: 'led' },
+    ],
+    gear: {
+      wipers: [
+        { node: 'wiper_R', at: [0.95, 1.18, -5.84], tip: [-0.3, 1.38, -5.87], sweep: 1.3, lean: 0.04 },
+        { node: 'wiper_L', at: [-1, 1.18, -5.84], tip: [0.18, 1.48, -5.87], sweep: -1.2, lean: 0.04 },
+      ],
+      head: [1.03, 0.9, -5.84], blinkers: [[1.1, 1.05, -5.8], [1.25, 0.62, -3.97], [1.1, 1, 6.1]], cabin: [1.1, 0.45, 2.4, -5.4, 5.6],
+    },
+    url: 'models/kamaz.glb', ground: 0, z: [-5.9, 6.14], wheelRadius: 0.515, wheels: WHEELS,
+    floor: [[1.05, 0.46], [1.2, 0.43]],
+    spots: [-3.5, -2.6, 1.5, 2.4, -1.7, 3.2, -0.9],
+    portraitZ: -3.9,
+    setup(model, aniso) {
+      meshes(model, aniso, (m, mat) => {
+        m.castShadow = /Main_mat|wheel_mat/.test(mat.name)
+        if (mat.name !== 'Main_mat') return
+        // The windows are part of the painted sheet and far too dark to see the passengers.
+        mat.transparent = true
+        mat.depthWrite = true
+        m.renderOrder = 2
+        withRawPosition(mat, 'if (diffuseColor.a < 0.92) diffuseColor = vec4(0.05, 0.09, 0.11, 0.25);')
+      })
+    },
+    doors: [[-5.49, -4.17], [-0.57, 0.75], [3.6, 4.92]].map(([a, b], i) => (
+      { z: (a + b) / 2, width: b - a, leaves: [[`door_${i + 1}_a`, -SWING], [`door_${i + 1}_b`, SWING]] })),
   },
   crafter: {
     route: '54',

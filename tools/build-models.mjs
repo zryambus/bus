@@ -1,4 +1,4 @@
-// Builds public/models/{ziu,liaz,crafter}.glb from the originals in models/.
+// Builds public/models/{ziu,liaz,crafter,kamaz}.glb from the originals in models/.
 // Without arguments builds all of them, or only the named ones: node tools/build-models.mjs crafter
 // Result: front at -Z, door side at +X, road at y = 0. Doors are nodes door_<n>_<side> (hinged at the
 // jamb) with a child fold_<n>_<side>; wheels are wheel_*; trolley poles are pole_*; the rest is static.
@@ -25,6 +25,33 @@ function components(pos, index) {
   return i => find(weld[index[i * 3]])
 }
 
+/** Cuts the triangles `take` agrees to along the planes [axis, value]; new vertices go to the end. */
+function slice({ pos, nor, uv, index }, planes, take) {
+  const P = [...pos], N = [...nor], U = [...uv], out = []
+  const mix = (i, j, t) => {
+    for (const [A, size] of [[P, 3], [N, 3], [U, 2]]) for (let a = 0; a < size; a++) A.push(A[i * size + a] * (1 - t) + A[j * size + a] * t)
+    return P.length / 3 - 1
+  }
+  for (let t = 0; t < index.length; t += 3) {
+    let polys = [[index[t], index[t + 1], index[t + 2]]]
+    if (take(polys[0].map(i => P.slice(i * 3, i * 3 + 3))))
+      for (const [axis, value] of planes) polys = polys.flatMap(poly => {
+        const d = poly.map(i => P[i * 3 + axis] - value)
+        if (d.every(v => v < 1e-5) || d.every(v => v > -1e-5)) return [poly]
+        const lo = [], hi = []
+        poly.forEach((i, k) => {
+          const n = (k + 1) % poly.length
+          if (d[k] <= 0) lo.push(i)
+          if (d[k] >= 0) hi.push(i)
+          if (d[k] * d[n] < 0) { const m = mix(i, poly[n], d[k] / (d[k] - d[n])); lo.push(m); hi.push(m) }
+        })
+        return [lo, hi]
+      })
+    for (const p of polys) for (let k = 2; k < p.length; k++) out.push(p[0], p[k - 1], p[k])
+  }
+  return { pos: Float32Array.from(P), nor: Float32Array.from(N), uv: Float32Array.from(U), index: Uint32Array.from(out) }
+}
+
 const inside = (lo, hi, a, b) => [0, 1, 2].every(i => lo[i] > a[i] && hi[i] < b[i])
 
 const only = process.argv.slice(2)
@@ -49,7 +76,7 @@ async function build(spec) {
     const m = node.getWorldMatrix(), s = Math.hypot(m[0], m[1], m[2]), f = spec.flip ? -1 : 1, K = spec.scale ?? 1
     for (const src of mesh.listPrimitives()) {
       const P = src.getAttribute('POSITION'), N = src.getAttribute('NORMAL'), uv = src.getAttribute('TEXCOORD_0')
-      const n = P.getCount(), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), v = [0, 0, 0]
+      let n = P.getCount(), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), v = [0, 0, 0]
       for (let i = 0; i < n; i++) {
         P.getElement(i, v)
         for (let a = 0; a < 3; a++) pos[i * 3 + a] = m[a] * v[0] + m[4 + a] * v[1] + m[8 + a] * v[2] + m[12 + a]
@@ -59,7 +86,15 @@ async function build(spec) {
         for (let a = 0; a < 3; a++) pos[i * 3 + a] *= K
         pos[i * 3 + 1] -= spec.ground
       }
-      const index = src.getIndices().getArray(), comp = components(pos, index), groups = new Map()
+      let index = src.getIndices().getArray(), UV = new Float32Array(n * 2)
+      if (uv) for (let i = 0; i < n; i++) UV.set(uv.getElement(i, []), i * 2)
+      const cut = spec.slice?.(src.getMaterial().getName())
+      if (cut) {
+        ({ pos, nor, uv: UV, index } = slice({ pos, nor, uv: UV, index }, spec.planes, cut))
+        n = pos.length / 3
+      }
+      // A sliced sheet is shared out triangle by triangle, everything else in whole pieces.
+      const comp = cut ? t => t : components(pos, index), groups = new Map()
       for (let t = 0; t < index.length / 3; t++) {
         const c = comp(t)
         const g = groups.get(c) ?? groups.set(c, { tris: [], lo: [9, 9, 9], hi: [-9, -9, -9] }).get(c)
@@ -85,8 +120,6 @@ async function build(spec) {
           return out
         }
         const acc = (type, arr) => doc.createAccessor().setType(type).setArray(arr).setBuffer(buffer)
-        const UV = new Float32Array(n * 2)
-        if (uv) for (let i = 0; i < n; i++) UV.set(uv.getElement(i, []), i * 2)
         const mat = src.getMaterial(), baked = plain && spec.bake(mat)
         const prim = doc.createPrimitive().setMaterial(baked ? plain : mat).setIndices(acc('SCALAR', Uint32Array.from(idx)))
           .setAttribute('POSITION', acc('VEC3', take(pos, 3, at))).setAttribute('NORMAL', acc('VEC3', take(nor, 3)))
@@ -251,5 +284,37 @@ await build({
     m.setNormalTexture(null).setOcclusionTexture(null).setMetallicRoughnessTexture(null).setEmissiveTexture(null).setMetallicFactor(0)
     for (const e of m.listExtensions()) m.setExtension(e.extensionName, null)
     m.setRoughnessFactor(m.getName() === 'Car_Paint' ? 0.35 : 0.7)
+  },
+})
+
+// ---------- KamAZ-6282 (front at +Z; the door leaves are painted on the sheet of the side) ----------
+const KX = 1.17, KAMAZ_DOORS = [[-5.49, -4.17], [-0.57, 0.75], [3.6, 4.92]]
+const kamazLeaf = (lo, hi) => {
+  if (lo[0] < 1.1 || lo[1] < 0.36 || hi[1] > 2.44) return null
+  const z = (lo[2] + hi[2]) / 2, n = KAMAZ_DOORS.findIndex(d => z > d[0] && z < d[1])
+  return n < 0 ? null : `door_${n + 1}_${z < (KAMAZ_DOORS[n][0] + KAMAZ_DOORS[n][1]) / 2 ? 'a' : 'b'}`
+}
+await build({
+  src: 'models/electrobus.glb', out: 'public/models/kamaz.glb', ground: 0, flip: true, big: /Main_mat|Kamaz6282/,
+  nodes: [
+    ...KAMAZ_DOORS.flatMap(([a, b], i) => [{ name: `door_${i + 1}_a`, at: [KX, 1.4, a] }, { name: `door_${i + 1}_b`, at: [KX, 1.4, b] }]),
+    { name: 'wheel_FR', at: [1, 0.515, -3.16] }, { name: 'wheel_FL', at: [-1, 0.515, -3.16] },
+    { name: 'wheel_RR', at: [1, 0.515, 2.61] }, { name: 'wheel_RL', at: [-1, 0.515, 2.61] },
+    { name: 'wiper_R', at: [0.95, 1.18, -5.84] }, { name: 'wiper_L', at: [-1, 1.18, -5.84] },
+  ],
+  planes: [[1, 0.43], [1, 2.38], ...KAMAZ_DOORS.flatMap(([a, b]) => [[2, a], [2, (a + b) / 2], [2, b]])],
+  slice: m => /^(Main_mat|white_mat|circles_mat)$/.test(m) && (tri => tri.every(v => v[0] > 1.1)),
+  assign(path, lo, hi) {
+    const p = path.join('/'), x = (lo[0] + hi[0]) / 2
+    if (/wheel_/.test(p)) return `wheel_${lo[2] < 0 ? 'F' : 'R'}${x > 0 ? 'R' : 'L'}`
+    if (inside(lo, hi, [-1.1, 1.1, -5.95], [1.1, 1.55, -5.8]) && /details_88/.test(p)) return x > 0 ? 'wiper_R' : 'wiper_L'
+    // The sill below the leaves stays.
+    if (/main_glass|electrobus|text|circles|logo/.test(p)) return lo[1] > 0.42 && hi[1] < 2.39 ? kamazLeaf(lo, hi) ?? 'static' : 'static'
+    if (/int_3/.test(p) && hi[1] - lo[1] > 0.5) return kamazLeaf(lo, hi) ?? 'static'
+    return 'static'
+  },
+  ratio: () => 1,
+  material(m) {
+    m.setOcclusionTexture(null).setMetallicRoughnessTexture(null).setNormalTexture(null).setMetallicFactor(0).setRoughnessFactor(0.5).setDoubleSided(true)
   },
 })

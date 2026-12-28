@@ -21,7 +21,7 @@ interface NoiseOpts {
   attack?: number;
 }
 
-export type Vehicle = 'roaz' | 'ziu' | 'liaz' | 'crafter';
+export type Vehicle = 'roaz' | 'ziu' | 'liaz' | 'crafter' | 'kamaz';
 
 interface Engine {
   out: GainNode; // overall level, faded out when the bus is switched
@@ -78,6 +78,7 @@ export class Sound {
     const v = this.newDoor();
     if (!v) return;
     if (this.vehicle === 'ziu') return this.electricDoor(v, 0.9, 95, 125);
+    if (this.vehicle === 'kamaz') return this.electricDoor(v, 0.9, 150, 190);
     if (this.vehicle === 'liaz') return this.heavyDoor(v, 1.1, 0.6, 10, 0.55);
     if (this.vehicle === 'crafter') return this.slidingDoor(v, 0.4);
     this.hiss(v, 0, 0.9, 0.5, 2600, { to: 1100, q: 0.7, attack: 0.03 });
@@ -94,6 +95,7 @@ export class Sound {
     const v = this.newDoor();
     if (!v) return;
     if (this.vehicle === 'ziu') return this.electricDoor(v, 0.8, 120, 90);
+    if (this.vehicle === 'kamaz') return this.electricDoor(v, 0.85, 185, 145);
     if (this.vehicle === 'liaz') return this.heavyDoor(v, 0.75, 0.48, 8, 0.75);
     if (this.vehicle === 'crafter') return this.slidingDoor(v, 0.75);
     this.hiss(v, 0, 0.55, 0.38, 2300, { to: 1200, q: 0.8, attack: 0.03 });
@@ -392,7 +394,7 @@ export class Sound {
   }
 
   private startEngine(ctx: AudioContext): Engine {
-    return this.vehicle === 'ziu' ? this.startMotor(ctx) : this.startPiston(ctx);
+    return this.vehicle === 'ziu' || this.vehicle === 'kamaz' ? this.startMotor(ctx) : this.startPiston(ctx);
   }
 
   private gainNode(ctx: AudioContext, value: number, to: AudioNode): GainNode {
