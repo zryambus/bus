@@ -88,7 +88,7 @@ export class Character {
   private legs: THREE.Group[] = []
   private arms: THREE.Group[] = []
   private sleeves: THREE.Mesh[] = []
-  private readonly shirt = pick(SHIRTS)
+  private readonly shirt: number
   private coat?: THREE.Group
   private eyes = new THREE.Group()
   private tail?: THREE.Group
@@ -99,10 +99,11 @@ export class Character {
   private blink = 1 + Math.random() * 4
   private waveT = -1
 
-  constructor(kind: Kind) {
+  constructor(kind: Kind, role?: 'conductor') {
     this.kind = kind
     const { fur, light, height } = SPECS[kind]
-    const shirt = this.shirt, pants = pick(PANTS)
+    this.shirt = role === 'conductor' ? 0x2266bb : pick(SHIRTS)
+    const shirt = this.shirt, pants = role === 'conductor' ? 0x142a50 : pick(PANTS)
     const bird = kind === 'duck'
     this.root.add(this.body)
     this.body.add(this.upper)
@@ -219,6 +220,24 @@ export class Character {
     // keep the widest characters within the bus door (0.62 m, arms included)
     const size = new THREE.Box3().setFromObject(this.body).getSize(new THREE.Vector3())
     if (size.x > 0.61) this.body.scale.x *= 0.61 / size.x
+    if (role === 'conductor') this.uniform()
+  }
+
+  private uniform() {
+    const navy = 0x142a50, gold = 0xffc634
+    this.mesh(this.head, ball(), this.shirt, [0, 0.24, 0], [0.163, 0.089, 0.169])
+    this.mesh(this.head, ball(), navy, [0, 0.181, 0.121], [0.174, 0.022, 0.143])
+    this.mesh(this.head, ball(), gold, [0, 0.246, 0.167], [0.038, 0.038, 0.011])
+
+    // Keep the strap and ticket pouch outside the padded winter coat.
+    const leather = 0x753a22
+    this.mesh(this.upper, capsule(0.018, 0.36), leather, [0, 0.52, 0.19], [1, 1, 1.6], [-0.13, 0, 0.75])
+    const bag = this.group(this.upper, 0.09, 0.392, 0.201)
+    const box = geo('box', () => new THREE.BoxGeometry())
+    this.mesh(bag, box, leather, [0, 0, 0], [0.218, 0.166, 0.086])
+    this.mesh(bag, box, 0xbb6132, [0, 0.04, 0.048], [0.222, 0.087, 0.018])
+    this.mesh(bag, ball(), gold, [0, 0, 0.059], [0.024, 0.024, 0.009])
+    this.mesh(bag, box, 0xffecad, [0.04, 0.106, 0.02], [0.09, 0.075, 0.012], [0, 0, -0.18])
   }
 
   private group(parent: THREE.Object3D, x: number, y: number, z: number) {
