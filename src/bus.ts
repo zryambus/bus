@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { Driver, type DriverSpec } from './driver'
 import { Gear, type GearSpec } from './gear'
 import { Pivot } from './pivot'
 import { makeSign, type Sign } from './signs'
@@ -50,6 +51,7 @@ interface Spec {
   route: string
   signs: Sign[]
   gear: GearSpec
+  driver: DriverSpec
   ground: number // added to the height of the model
   z: [front: number, back: number]
   wheelRadius: number
@@ -150,6 +152,7 @@ export type BusId = 'roaz' | 'ziu' | 'liaz' | 'crafter' | 'kamaz'
 const SPECS: Record<BusId, Spec> = {
   roaz: {
     route: '45',
+    driver: { seat: [-0.64, 1.21, -5.41], grip: [0.24, 1.61, -5.81], scale: 1.06 },
     signs: [ // over the displays painted on the model
       { at: [1.262, 2.75, -4.1], size: [1.56, 0.44], facing: 'side', look: 'led' },
       { at: [0, 2.78, -6.185], size: [2.2, 0.4], facing: 'front', tilt: 0.07, bend: 0.12, look: 'led' },
@@ -176,6 +179,7 @@ const SPECS: Record<BusId, Spec> = {
   },
   ziu: {
     route: '62',
+    driver: { seat: [-0.81, 1.72, -5.82], grip: [0.29, 2.04, -6.21], scale: 1 },
     signs: [
       { at: [1.432, 2.8, -3.75], size: [0.8, 0.52], facing: 'side', tilt: 0.04, look: 'plate' },
       { at: [0, 3.16, -6.835], size: [1.37, 0.28], facing: 'front', look: 'paper', ends: ['ТЦ «Мадагаскар»', 'магазин «Звёздный»'] },
@@ -208,6 +212,7 @@ const SPECS: Record<BusId, Spec> = {
   },
   liaz: {
     route: '52',
+    driver: { seat: [-0.74, 1.41, -3.92], grip: [0.27, 1.82, -4.25], scale: 1.05 },
     signs: [
       { at: [1.24, 2.45, -2.85], size: [0.72, 0.46], facing: 'side', tilt: 0.03, look: 'plate' },
       { at: [0, 2.55, -4.655], size: [0.46, 0.27], facing: 'front', tilt: 0.24, look: 'plate' },
@@ -240,6 +245,7 @@ const SPECS: Record<BusId, Spec> = {
   },
   kamaz: {
     route: '101',
+    driver: { seat: [-0.65, 1.11, -4.88], grip: [0.2, 1.43, -5.31], scale: 1.04 },
     signs: [ // over the displays painted on the model
       { at: [1.216, 2.58, -3.2], size: [1.5, 0.32], facing: 'side', look: 'led' },
       { at: [0, 2.56, -5.79], size: [1.7, 0.3], facing: 'front', tilt: 0.05, look: 'led' },
@@ -271,6 +277,7 @@ const SPECS: Record<BusId, Spec> = {
   },
   crafter: {
     route: '54',
+    driver: { seat: [-0.44, 1.02, -1.65], grip: [0.18, 1.46, -2.07], scale: 0.94, headScale: 0.84 },
     signs: [
       { at: [0.868, 2.23, -0.8], size: [0.72, 0.35], facing: 'side', tilt: 0.24, look: 'yellow' },
       { at: [0.45, 1.63, -2.595], size: [0.42, 0.28], facing: 'front', tilt: 0.85, look: 'yellow' },
@@ -317,6 +324,7 @@ export class Bus {
   readonly view: { span: number; z: number; ahead: number }
   readonly aisle: number
   readonly gear: Gear
+  private driver: Driver
   private wheels: Pivot[]
   private roll = 0
   private pitch = 0
@@ -369,6 +377,8 @@ export class Bus {
       this.doors.push(door)
     }
     this.gear = new Gear(this.body, spec.gear, node)
+    this.driver = new Driver(spec.driver)
+    this.body.add(this.driver)
     for (const s of spec.signs) this.body.add(makeSign(spec.route, s, aniso))
     this.wheels = spec.wheels.map(n => new Pivot(node(n), RIGHT))
     if (id === 'ziu') {
@@ -411,6 +421,7 @@ export class Bus {
     this.t += dt
     for (const d of this.doors) d.update(dt)
     this.gear.update(dt)
+    this.driver.update(dt, this.doors.some(d => d.pos > 0))
     this.roll = (this.roll + (speed * dt) / this.spec.wheelRadius) % (Math.PI * 2)
     for (const w of this.wheels) w.set(-this.roll)
     // Suspension: the body nods when braking and trembles with the engine.
