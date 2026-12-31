@@ -156,6 +156,16 @@ const CASTS: Cast[] = [
   ] },
 ]
 
+/** Smaller companions keep their crossing formation when walking along the pavement. */
+export function walkingCompanions(kind: Kind) {
+  const cast = CASTS.find(({ members }) => members.length > 1 && members[0].kind === kind)
+  if (!cast) return []
+  return cast.members.slice(1).map(member => ({
+    kind: member.kind, scale: member.scale ?? 1, back: member.back,
+    side: Math.abs(member.z - cast.members[0].z),
+  }))
+}
+
 /** Headscarf on the head, cane in the hand that does not wave. */
 function dressGranny(c: Character) {
   const red = mat(0xc9405a, THREE.DoubleSide)
@@ -285,6 +295,10 @@ export class CrossingView {
         : mat(l.dark)
       this.halos[i].visible = on
     })
+  }
+
+  get stopsTraffic(): boolean {
+    return this.state !== 'green'
   }
 
   start(): void {

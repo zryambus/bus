@@ -244,9 +244,11 @@ function step(dt: number) {
       }
     } else travel += speed * dt
   }
-  world.update(dt, travel, camera.position)
   for (const s of stops) s.group.position.z = travel - (s.group.userData.index ?? 0) * STOP_GAP
   updateCrossing(dt)
+  const yieldAtZebra = kind === 'zebra' && crosswalkStop() - travel < 16
+  const stopTraffic = !crossed && !free && (crossing.stopsTraffic || yieldAtZebra)
+  world.update(dt, travel, camera.position, stopTraffic ? crosswalk : undefined)
   bus.update(dt, speed, accel)
   people.update(dt, phase === 'stopped' || phase === 'leaving', view(stopIndex).group, world.winter)
   sound.setEngine(speed / VMAX)

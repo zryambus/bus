@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { Snowfall } from './snowfall'
+import { Character, KINDS, type Kind } from './characters'
+import { walkingCompanions } from './crossing'
 
 export const STOP_GAP = 75;
 /** Metres from a stop to the crosswalk after it. */
@@ -218,11 +220,15 @@ function makeBuilding(s: BuildingSpec, seed: number): THREE.Mesh {
 /* ---------- world ---------- */
 
 const RANGE = 96;
+const SIDEWALK_KINDS: Kind[] = [...KINDS, 'squirrel', 'hedgehog']
+const WALKING_SPEEDS = [0.85, 1.03, 1.15, 0.76]
 const B_STEP = 24, B_N = 9;
 const T_STEP = 8, T_N = 25;
 const L_STEP = 24, L_N = 9;
-const C_STEP = 7, C_N = 28;
-const CAR_COLORS = [0xb8bcc0, 0x2e3f5c, 0x8c2f2c, 0xe6e4df, 0x3c4a42, 0x222326, 0x6c8aa8].map((c) => new THREE.Color(c));
+const CAR_SPACING = 38, C_N = 7
+const CAR_SPEED = 4, CAR_ACCEL = 2.5, CAR_BRAKE = 4
+const QUEUE_SPACING = 6.5, CAR_STOP_OFFSET = 5
+const CAR_COLORS = [0xda423a, 0x397cca, 0xf2bd43, 0x359a80, 0xf1ede4, 0x9156ad, 0xe78139].map((c) => new THREE.Color(c));
 const LEAF_COLORS = [0xffffff, 0xd8ecc0, 0xc0d8b8, 0xf0e8b0].map((c) => new THREE.Color(c));
 
 export class World {
@@ -236,7 +242,40 @@ export class World {
   private lamps: THREE.InstancedMesh;
   private carBody: THREE.InstancedMesh;
   private carTrim: THREE.InstancedMesh;
+  // Route distance decreases as oncoming cars drive towards the bus.
+  private cars = Array.from({ length: C_N }, (_, slot) => ({
+    slot, distance: -RANGE + slot * CAR_SPACING, speed: CAR_SPEED,
+  }))
   private dummy = new THREE.Object3D();
+  private walkers = this.createWalkers()
+
+  private createWalkers() {
+    const kinds = [...SIDEWALK_KINDS]
+    return SIDEWALK_KINDS.map((_, i) => {
+      const index = Math.floor(Math.random() * kinds.length)
+      const character = new Character(kinds.splice(index, 1)[0])
+      const size = 0.78 + Math.random() * 0.32
+      const group = new THREE.Group()
+      group.scale.setScalar(size)
+      group.add(character.root)
+      const members = [{ character, scale: 1 }]
+      const near = i % 2 === 0
+      const direction = i % 4 < 2 ? 1 : -1
+      const x = near ? (direction > 0 ? 6.7 : 7.7) : (direction > 0 ? -10.2 : -11.4)
+      for (const companion of walkingCompanions(character.kind)) {
+        const child = new Character(companion.kind)
+        child.root.scale.setScalar(companion.scale)
+        child.root.position.set(companion.side * 0.6, 0, -companion.back)
+        group.add(child.root)
+        members.push({ character: child, scale: companion.scale })
+      }
+      group.position.set(x, 0.15, 0)
+      group.rotation.y = direction > 0 ? Math.PI : 0
+      this.group.add(group)
+      const pace = WALKING_SPEEDS[i % WALKING_SPEEDS.length]
+      return { group, members, distance: i * (2 * RANGE / SIDEWALK_KINDS.length) + 8, speed: direction * pace, strideRate: pace / size }
+    })
+  }
 
   constructor() {
     this.buildGround();
@@ -304,7 +343,7 @@ export class World {
     this.carTrim = pool(merge(trim), solid, C_N);
 
     for (let i = 0; i < T_N; i++) this.crowns.setColorAt(i, LEAF_COLORS[0]);
-    for (let i = 0; i < C_N; i++) this.carBody.setColorAt(i, CAR_COLORS[0]);
+    for (let i = 0; i < C_N; i++) this.carBody.setColorAt(i, CAR_COLORS[i % CAR_COLORS.length])
     this.setTravel(0);
   }
 
@@ -387,12 +426,43 @@ export class World {
     for (const { mesh, summer, winter } of this.seasonal) mesh.material = enabled ? winter : summer
   }
 
-  update(dt: number, travel: number, camera: THREE.Vector3) {
+  update(dt: number, travel: number, camera: THREE.Vector3, blockedCrosswalk?: number) {
+    this.moveCars(dt, travel, blockedCrosswalk)
+    for (const walker of this.walkers) {
+      walker.distance += walker.speed * dt
+      for (const { character, scale } of walker.members) {
+        character.update(dt, true, this.winter, walker.strideRate / Math.sqrt(scale))
+      }
+    }
     this.setTravel(travel)
     if (this.snow?.visible) this.snow.update(dt, travel, camera)
   }
 
+  private moveCars(dt: number, travel: number, blockedCrosswalk?: number) {
+    // Reuse cars beyond the rear horizon at the far end of the lane.
+    while (this.cars[0].distance < travel - RANGE) {
+      const car = this.cars.shift()!
+      car.distance = Math.max(travel + RANGE, this.cars[this.cars.length - 1].distance + CAR_SPACING)
+      car.speed = CAR_SPEED
+      this.cars.push(car)
+    }
+
+    let limit = -Infinity
+    for (const car of this.cars) {
+      if (blockedCrosswalk !== undefined && car.distance >= blockedCrosswalk + CAR_STOP_OFFSET) {
+        limit = Math.max(limit, blockedCrosswalk + CAR_STOP_OFFSET)
+      }
+      const room = Math.max(0, car.distance - limit)
+      car.speed = Math.min(CAR_SPEED, car.speed + CAR_ACCEL * dt, Math.sqrt(2 * CAR_BRAKE * room))
+      car.distance -= Math.min(room, car.speed * dt)
+      limit = car.distance + QUEUE_SPACING
+    }
+  }
+
   setTravel(d: number): void {
+    for (const { group, distance } of this.walkers) {
+      group.position.z = mod(d - distance + RANGE, 2 * RANGE) - RANGE
+    }
     for (const s of this.scroll) s.t.offset.y = mod(d / s.tile, 1);
     const o = this.dummy;
 
@@ -430,17 +500,12 @@ export class World {
       this.lamps.setMatrixAt(k, o.matrix);
     }
 
-    first = Math.floor((d - RANGE) / C_STEP);
-    for (let k = 0; k < C_N; k++) {
-      const i = first + mod(k - first, C_N);
-      o.position.set(-7.9, 0, d - i * C_STEP - hash(i, 11));
-      // empty parking places, and none on or right next to a crosswalk
-      const fromCrosswalk = Math.abs(mod(i * C_STEP + hash(i, 11) - CROSSWALK_AT + STOP_GAP / 2, STOP_GAP) - STOP_GAP / 2);
-      o.scale.setScalar(hash(i, 12) < 0.45 && fromCrosswalk > 6 ? 1 : 0);
-      o.updateMatrix();
-      this.carBody.setMatrixAt(k, o.matrix);
-      this.carTrim.setMatrixAt(k, o.matrix);
-      this.carBody.setColorAt(k, CAR_COLORS[Math.floor(hash(i, 13) * CAR_COLORS.length)]);
+    o.rotation.y = Math.PI
+    for (const car of this.cars) {
+      o.position.set(-7.3, 0, d - car.distance)
+      o.updateMatrix()
+      this.carBody.setMatrixAt(car.slot, o.matrix)
+      this.carTrim.setMatrixAt(car.slot, o.matrix)
     }
 
     this.trunks.instanceMatrix.needsUpdate = true;
@@ -449,7 +514,6 @@ export class World {
     this.carBody.instanceMatrix.needsUpdate = true;
     this.carTrim.instanceMatrix.needsUpdate = true;
     this.crowns.instanceColor!.needsUpdate = true;
-    this.carBody.instanceColor!.needsUpdate = true;
   }
 }
 
