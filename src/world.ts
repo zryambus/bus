@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { Snowfall } from './snowfall'
 import { Character, KINDS, type Kind } from './characters'
 import { walkingCompanions } from './crossing'
@@ -77,6 +78,197 @@ const box = (w: number, h: number, d: number, x: number, y: number, z: number) =
   new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 const cyl = (r1: number, r2: number, h: number, x: number, y: number, z: number, seg = 8) =>
   new THREE.CylinderGeometry(r1, r2, h, seg).translate(x, y, z);
+
+const TYRE_RADIUS = 0.375
+const FRONT_AXLE = -1.38, REAR_AXLE = 1.29
+
+/** Two-door fastback, from the low nose (-Z) to the high rear edge (+Z). */
+function carGeometry() {
+  const paint: Part[] = [], trim: Part[] = [], glazing: Part[] = []
+  type Point = [number, number, number]
+  const panel = (parts: Part[], corners: Point[], color = 0xffffff) => {
+    const g = new THREE.BufferGeometry()
+    const vertices = corners.slice(2).flatMap((point, i) => [...corners[0], ...corners[i + 1], ...point])
+    g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(vertices.length / 3 * 2), 2))
+    g.computeVertexNormals()
+    parts.push({ g, color })
+  }
+
+  // Follow the tyre clearance along each sill, narrowing the bonnet and boot at the ends.
+  const clearance = TYRE_RADIUS + 0.014
+  const stations = [-1.84, -0.91, -0.35, 0.29, 0.79, 1.79, 1.96, 2.08]
+  for (const axle of [FRONT_AXLE, REAR_AXLE]) {
+    // Sample by angle so even the near-vertical ends of the arches follow the tyre.
+    stations.push(axle - clearance - 0.012, axle + clearance + 0.012)
+    for (let i = 0; i <= 16; i++) stations.push(axle + clearance * Math.cos(i * Math.PI / 16))
+  }
+  stations.sort((a, b) => a - b)
+  const beltHeight = (z: number) => 0.94 + 0.035 * THREE.MathUtils.smoothstep(z, -0.9, 0.85)
+    - 0.32 * THREE.MathUtils.smoothstep(-z, 1.30, 2.02) - 0.065 * THREE.MathUtils.smoothstep(z, 1.25, 2.08)
+  const rings = stations.map((z): Point[] => {
+    const wheel = Math.min(Math.abs(z - FRONT_AXLE), Math.abs(z - REAR_AXLE))
+    const sill = wheel <= clearance + 1e-6 ? TYRE_RADIUS + Math.sqrt(Math.max(0, clearance ** 2 - wheel ** 2)) : 0.18
+    const taper = THREE.MathUtils.smoothstep(Math.abs(z), 1.65, 2.12)
+    const w = 0.89 - 0.13 * taper
+    const belt = beltHeight(z)
+    const arch = THREE.MathUtils.smoothstep(sill, 0.18, TYRE_RADIUS)
+    const lipInset = THREE.MathUtils.lerp(0.065, 0.026, arch)
+    const flank: Point[] = [[w - lipInset, sill, z], [w - 0.025, Math.min(belt - 0.10, sill + 0.085), z],
+      [w, belt - 0.095, z], [w - 0.025, belt - 0.035, z], [w - 0.085, belt, z],
+      [w * 0.58, belt + 0.021, z], [0, belt + 0.028, z]]
+    return [...flank.slice(0, -1).map(([x, y, depth]): Point => [-x, y, depth]), ...flank.reverse()]
+  })
+  const closeRear = (ring: Point[]) => {
+    const upper = ring.slice(3, -3)
+    const lower = upper.map(([x, , z]): Point => [x * 0.96, ring[0][1], z])
+    for (let i = 1; i < upper.length; i++) {
+      const strip = [lower[i - 1], upper[i - 1], upper[i], lower[i]]
+      panel(paint, strip.reverse())
+    }
+    const left = [ring[0], ring[1], ring[2], upper[0], lower[0]]
+    const right = [lower[lower.length - 1], upper[upper.length - 1], ...ring.slice(-3)]
+    for (const corner of [left, right]) panel(paint, corner.reverse())
+  }
+  // Sweep the front wing section around the nose. Lamps and intake occupy
+  // faces of this shell, so their edges meet the bumper at every angle.
+  const shoulder = rings[0].slice(0, 7)
+  const reach = [0.095, 0.14, 0.16, 0.155, 0.14, 0.085, 0]
+  const drop = [0, 0.015, 0.09, 0.10, 0.10, 0.055, 0]
+  const noseSubdivisions = 4
+  const section = (angle: number): Point[] => {
+    const points = shoulder.map(([x, y, z], j): Point => [
+      -x * Math.sin(angle), y - drop[j] * Math.cos(angle), z - reach[j] * Math.cos(angle),
+    ])
+    const fascia = (t: number): Point => points[1].map((v, k) => THREE.MathUtils.lerp(v, points[2][k], t)) as Point
+    const controls = [points[0], points[1], fascia(0.18), fascia(0.48), ...points.slice(2)]
+    const curve = new THREE.CatmullRomCurve3(controls.map(p => new THREE.Vector3(...p)))
+    const count = (controls.length - 1) * noseSubdivisions
+    // At the wing seam the adjoining body panels are straight between controls.
+    const blend = Math.cos(angle) ** 2
+    return Array.from({ length: count + 1 }, (_, i) => {
+      const band = Math.min(Math.floor(i / noseSubdivisions), controls.length - 2)
+      const t = i / noseSubdivisions - band
+      return new THREE.Vector3(...controls[band]).lerp(new THREE.Vector3(...controls[band + 1]), t)
+        .lerp(curve.getPoint(i / count), blend).toArray() as Point
+    })
+  }
+  const segments = 32
+  let left = section(-Math.PI / 2)
+  for (let i = 0; i < segments; i++) {
+    const right = section(((i + 1) / segments - 0.5) * Math.PI)
+    const angle = Math.abs(((i + 0.5) / segments - 0.5) * Math.PI)
+    for (let j = 0; j < left.length - 1; j++) {
+      const band = Math.floor(j / noseSubdivisions)
+      const lamp = band === 4 && angle > 0.53 && angle < 1.36
+      const intake = band === 2 && angle < 0.53
+      const dark = band === 0 || intake
+      const face = [left[j], left[j + 1], right[j]]
+      if (j < left.length - 2) face.splice(2, 0, right[j + 1])
+      panel(lamp || dark ? trim : paint, face, lamp ? 0xe7f4ff : dark ? 0x303235 : 0xffffff)
+    }
+    panel(trim, [[0, left[0][1], shoulder[0][2]], left[0], right[0]], 0x303235)
+    left = right
+  }
+  for (let i = 1; i < rings.length; i++) {
+    const a = rings[i - 1], b = rings[i]
+    for (let j = 0; j < a.length - 1; j++) {
+      const k = j + 1
+      const rocker = (j === 0 || j === a.length - 2) && a[0][1] === 0.18 && b[0][1] === 0.18
+      panel(rocker ? trim : paint, [a[j], b[j], b[k], a[k]], rocker ? 0x303235 : 0xffffff)
+    }
+    // Return the arch lip behind the tyre, then close the well against the floor.
+    // Follow the same sampled arch on both faces so there is no slit at its ends.
+    const innerX = 0.68, floor = 0.18, liner = 0x252629
+    for (const side of [-1, 1]) {
+      const edge = side > 0 ? a.length - 1 : 0
+      const lipA = a[edge], lipB = b[edge]
+      const innerA: Point = [side * innerX, lipA[1], lipA[2]]
+      const innerB: Point = [side * innerX, lipB[1], lipB[2]]
+      const shelf = [lipA, lipB, innerB, innerA]
+      panel(trim, side > 0 ? shelf : shelf.reverse(), liner)
+      if (lipA[1] > floor || lipB[1] > floor) {
+        const wall: Point[] = [innerA, innerB, [side * innerX, floor, lipB[2]], [side * innerX, floor, lipA[2]]]
+        panel(trim, side > 0 ? wall : wall.reverse(), liner)
+      }
+    }
+    panel(trim, [[innerX, floor, a[0][2]], [innerX, floor, b[0][2]],
+      [-innerX, floor, b[0][2]], [-innerX, floor, a[0][2]]], liner)
+  }
+  closeRear(rings[rings.length - 1])
+
+  // A continuous roof arch in profile, with a crown across its width.
+  // Samples at the window boundaries keep the glass flush with the pillars.
+  const profile = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.805, beltHeight(-1.04), -1.04), new THREE.Vector3(0.72, 1.19, -0.68),
+    new THREE.Vector3(0.635, 1.365, -0.29), new THREE.Vector3(0.625, 1.405, 0.06),
+    new THREE.Vector3(0.64, 1.38, 0.43), new THREE.Vector3(0.675, 1.275, 0.91),
+    new THREE.Vector3(0.71, 1.10, 1.51), new THREE.Vector3(0.68, beltHeight(2.08) + 0.016, 2.08),
+  ])
+  const steps = 28
+  const crown = (section: THREE.Vector3, x: number): Point => {
+    const arch = (1 - x * x) * THREE.MathUtils.smoothstep(section.y, 0.95, 1.35)
+    return [section.x * x, section.y + 0.045 * arch, section.z]
+  }
+  const spans = [-1, -0.92, -0.65, -0.33, 0, 0.33, 0.65, 0.92, 1]
+  for (let i = 0; i < steps; i++) {
+    const a = profile.getPoint(i / steps), b = profile.getPoint((i + 1) / steps)
+    for (let j = 1; j < spans.length; j++) {
+      const l = spans[j - 1], r = spans[j]
+      const glass = l >= -0.92 && r <= 0.92 && ((i >= 1 && i < 8) || (i >= 18 && i < 25))
+      const face = [crown(a, l), crown(b, l), crown(b, r), crown(a, r)]
+      panel(glass ? glazing : paint, face, glass ? 0x435969 : 0xffffff)
+    }
+    for (const side of [-1, 1]) {
+      const point = (s: THREE.Vector3, h: number): Point => [
+        side * THREE.MathUtils.lerp(0.805 - 0.13 * THREE.MathUtils.smoothstep(s.z, 1.65, 2.08), s.x, h),
+        THREE.MathUtils.lerp(beltHeight(s.z), s.y, h), s.z,
+      ]
+      const bands = [0, 0.07, 0.92, 1]
+      for (let k = 1; k < bands.length; k++) {
+        const lo = bands[k - 1], hi = bands[k]
+        const pane = [point(a, lo), point(a, hi), point(b, hi), point(b, lo)]
+        const glass = k === 2 && i >= 2 && i < 21 && i !== 15
+        panel(glass ? glazing : paint, side > 0 ? pane : pane.reverse(), glass ? 0x435969 : 0xffffff)
+      }
+    }
+  }
+  for (const side of [-1, 1]) {
+    paint.push({ g: new THREE.SphereGeometry(1, 8, 6).scale(0.12, 0.067, 0.095).translate(side * 0.89, 0.98, -0.66) })
+    paint.push({ g: box(0.035, 0.03, 0.14, side * 0.886, 0.88, 0.38) })
+
+    trim.push({ g: box(0.36, 0.09, 0.035, side * 0.55, 0.685, 2.08), color: 0xb73530 })
+  }
+  trim.push({ g: box(0.42, 0.092, 0.024, 0, 0.5, 2.091), color: 0xd3dadb })
+  const curveRear = (parts: Part[]) => {
+    const g = merge(parts)
+    const positions = g.getAttribute('position')
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i), z = positions.getZ(i)
+      const end = THREE.MathUtils.smoothstep(z, 1.69, 2.08)
+      positions.setZ(i, z + end * (0.09 - 0.32 * x * x))
+    }
+    g.computeVertexNormals()
+    return g
+  }
+  return { body: toCreasedNormals(curveRear(paint), Math.PI / 4), trim: curveRear(trim), glass: curveRear(glazing) }
+}
+
+/** One wheel, with its alloy face pointing along +X. */
+function carWheelGeometry() {
+  const rim = (radius: number, depth: number, x: number) => new THREE.CylinderGeometry(radius, radius, depth, 24)
+    .rotateZ(Math.PI / 2).translate(x, 0, 0)
+  const parts: Part[] = [
+    { g: new THREE.TorusGeometry(TYRE_RADIUS - 0.065, 0.065, 8, 24).rotateY(Math.PI / 2), color: 0x23252a },
+    { g: rim(0.295, 0.11, 0.006), color: 0xa59575 },
+    { g: new THREE.TorusGeometry(0.283, 0.017, 6, 24).rotateY(Math.PI / 2).translate(0.067, 0, 0), color: 0xa2abb1 },
+    { g: rim(0.057, 0.026, 0.081), color: 0xaab4b9 },
+  ]
+  for (let i = 0; i < 5; i++) {
+    parts.push({ g: box(0.021, 0.23, 0.055, 0.072, 0.164, 0).rotateX(i * Math.PI * 2 / 5), color: 0xbac2c7 })
+  }
+  return merge(parts)
+}
 
 /** Flat strip covering x0..x1, z -90..90; texture tile is tileX by tileZ metres. */
 function strip(x0: number, x1: number, y: number, mat: THREE.Material, tileX = 1, tileZ = 1): THREE.Mesh {
@@ -242,9 +434,11 @@ export class World {
   private lamps: THREE.InstancedMesh;
   private carBody: THREE.InstancedMesh;
   private carTrim: THREE.InstancedMesh;
+  private carGlass: THREE.InstancedMesh
+  private carWheels: THREE.InstancedMesh
   // Route distance decreases as oncoming cars drive towards the bus.
   private cars = Array.from({ length: C_N }, (_, slot) => ({
-    slot, distance: -RANGE + slot * CAR_SPACING, speed: CAR_SPEED,
+    slot, distance: -RANGE + slot * CAR_SPACING, speed: CAR_SPEED, wheelAngle: 0,
   }))
   private dummy = new THREE.Object3D();
   private walkers = this.createWalkers()
@@ -326,21 +520,13 @@ export class World {
       { g: box(0.6, 0.18, 0.3, 1.7, 6.9, 0), color: 0xd9dcd6 },
     ]), solid, L_N);
 
-    this.carBody = pool(merge([
-      { g: box(1.8, 0.6, 4.2, 0, 0.65, 0) },
-      { g: box(1.66, 0.08, 1.9, 0, 1.55, 0.25) },
-      { g: box(1.7, 0.6, 0.12, 0, 1.22, 0.25) },
-    ]), new THREE.MeshLambertMaterial({ vertexColors: true }), C_N);
-    const trim: Part[] = [{ g: box(1.62, 0.56, 2.1, 0, 1.23, 0.25), color: 0x31404c }];
-    for (const x of [-0.82, 0.82]) for (const z of [-1.35, 1.35]) {
-      trim.push({ g: new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12).rotateZ(Math.PI / 2).translate(x, 0.34, z), color: 0x1c1c1e });
-      trim.push({ g: box(0.02, 0.26, 0.26, x * 1.16, 0.34, z), color: 0xa9adb0 });
-    }
-    for (const x of [-0.6, 0.6]) {
-      trim.push({ g: box(0.35, 0.14, 0.04, x, 0.75, -2.11), color: 0xf4f1dd });
-      trim.push({ g: box(0.35, 0.14, 0.04, x, 0.75, 2.11), color: 0xa82a22 });
-    }
-    this.carTrim = pool(merge(trim), solid, C_N);
+    const car = carGeometry()
+    this.carBody = pool(car.body, new THREE.MeshStandardMaterial({ metalness: 0.32, roughness: 0.28 }), C_N)
+    this.carGlass = pool(car.glass, new THREE.MeshStandardMaterial({
+      vertexColors: true, metalness: 0.48, roughness: 0.12,
+    }), C_N)
+    this.carWheels = pool(carWheelGeometry(), solid, C_N * 4)
+    this.carTrim = pool(car.trim, solid, C_N)
 
     for (let i = 0; i < T_N; i++) this.crowns.setColorAt(i, LEAF_COLORS[0]);
     for (let i = 0; i < C_N; i++) this.carBody.setColorAt(i, CAR_COLORS[i % CAR_COLORS.length])
@@ -454,7 +640,9 @@ export class World {
       }
       const room = Math.max(0, car.distance - limit)
       car.speed = Math.min(CAR_SPEED, car.speed + CAR_ACCEL * dt, Math.sqrt(2 * CAR_BRAKE * room))
-      car.distance -= Math.min(room, car.speed * dt)
+      const advance = Math.min(room, car.speed * dt)
+      car.distance -= advance
+      car.wheelAngle = (car.wheelAngle + advance / TYRE_RADIUS) % (2 * Math.PI)
       limit = car.distance + QUEUE_SPACING
     }
   }
@@ -500,12 +688,22 @@ export class World {
       this.lamps.setMatrixAt(k, o.matrix);
     }
 
-    o.rotation.y = Math.PI
     for (const car of this.cars) {
+      o.rotation.set(0, Math.PI, 0)
       o.position.set(-7.3, 0, d - car.distance)
       o.updateMatrix()
       this.carBody.setMatrixAt(car.slot, o.matrix)
       this.carTrim.setMatrixAt(car.slot, o.matrix)
+      this.carGlass.setMatrixAt(car.slot, o.matrix)
+      let wheel = car.slot * 4
+      for (const side of [-1, 1]) {
+        o.rotation.set(car.wheelAngle, side > 0 ? 0 : Math.PI, 0)
+        for (const axle of [FRONT_AXLE, REAR_AXLE]) {
+          o.position.set(-7.3 + side * 0.81, TYRE_RADIUS, d - car.distance - axle)
+          o.updateMatrix()
+          this.carWheels.setMatrixAt(wheel++, o.matrix)
+        }
+      }
     }
 
     this.trunks.instanceMatrix.needsUpdate = true;
@@ -513,6 +711,8 @@ export class World {
     this.lamps.instanceMatrix.needsUpdate = true;
     this.carBody.instanceMatrix.needsUpdate = true;
     this.carTrim.instanceMatrix.needsUpdate = true;
+    this.carWheels.instanceMatrix.needsUpdate = true
+    this.carGlass.instanceMatrix.needsUpdate = true
     this.crowns.instanceColor!.needsUpdate = true;
   }
 }
