@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { Character, KINDS, type Kind } from './characters'
+import { Conductor } from './conductor'
 import type { Bus, Door } from './bus'
 import type { Sound } from './sound'
 
@@ -23,7 +24,7 @@ class Passenger {
   stepDist = 0
   constructor(kind: Kind) {
     this.char = new Character(kind)
-    this.char.root.userData.passenger = this
+    this.char.root.userData.character = this.char
   }
   get pos() { return this.char.root.position }
 }
@@ -33,7 +34,11 @@ const pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)]
 export class Passengers {
   private all: Passenger[] = []
   private claims = new Map<Door, Passenger>()
-  constructor(private bus: Bus, private sound: Sound) {}
+  private readonly conductor?: Conductor
+
+  constructor(private bus: Bus, private sound: Sound) {
+    this.conductor = Conductor.create(bus)
+  }
 
   /** Puts new people at a stop, before it comes into view. */
   populate(stop: THREE.Group) {
@@ -72,11 +77,22 @@ export class Passengers {
   }
 
   update(dt: number, stopped: boolean, stop: THREE.Group, winter: boolean) {
+    const taken = new Set<number>()
+    for (const p of this.all) if (p.spot >= 0) taken.add(p.spot)
     if (stopped) {
       for (const p of this.all) if (p.wantsOut && !p.door) this.sendOut(p)
-      for (const p of this.all) if (p.mode === 'waiting' && !p.door && p.char.root.parent === stop) this.sendIn(p)
+      for (const p of this.all) if (p.mode === 'waiting' && !p.door && p.char.root.parent === stop) this.sendIn(p, taken)
     }
-    for (const p of [...this.all]) this.move(p, dt, stop, winter)
+    let boarding = this.bus.doors.some(d => d.main && (d.wantOpen || d.pos > 0))
+    let passing = false
+    for (const p of [...this.all]) {
+      this.move(p, dt, stop, winter)
+      if (this.conductor && p.mode === 'riding' && p.route.length) {
+        boarding = true
+        if (Math.abs(p.pos.z - this.conductor.cat.root.position.z) < 0.68) passing = true
+      }
+    }
+    this.conductor?.update(dt, winter, taken, boarding, passing)
     for (const d of this.bus.doors) d.blocked = this.claims.get(d)?.committed ?? false
   }
 
@@ -98,12 +114,12 @@ export class Passengers {
     ]
   }
 
-  private sendIn(p: Passenger) {
-    const taken = new Set(this.all.map(o => o.spot))
-    const spot = this.bus.spots.findIndex((_, i) => !taken.has(i))
-    if (spot < 0) return
+  private sendIn(p: Passenger, taken: Set<number>) {
     const d = this.freeDoor(p.pos.z)
     if (!d) return
+    const spot = this.conductor?.passengerSpot(taken) ?? this.bus.spots.findIndex((_, i) => !taken.has(i))
+    if (spot < 0) return
+    taken.add(spot)
     this.claim(p, d)
     p.spot = spot
     p.route = [
@@ -191,15 +207,20 @@ export class Passengers {
 
   /** Everybody goes: the bus is being changed. */
   clear() {
+    this.conductor?.cat.dispose()
     for (const p of [...this.all]) this.remove(p)
   }
 
-  get roots() { return this.all.map(p => p.char.root) }
+  get roots() {
+    const roots = this.all.map(p => p.char.root)
+    if (this.conductor) roots.push(this.conductor.cat.root)
+    return roots
+  }
 
   greet(o: THREE.Object3D | null) {
-    while (o && !o.userData.passenger) o = o.parent
+    while (o && !o.userData.character) o = o.parent
     if (!o) return
-    ;(o.userData.passenger as Passenger).char.wave()
+    ;(o.userData.character as Character).wave()
     this.sound.hello()
   }
 }

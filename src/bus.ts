@@ -62,6 +62,8 @@ interface Spec {
   spots: number[]
   /** Where people walk along the bus (x). */
   aisle?: number
+  /** Height along the centre of a sloped or stepped aisle. */
+  aisleHeight?: (z: number) => number
   /** Middle of the view on a phone held upright. */
   portraitZ: number
   /** The same for a wide screen: width in metres, middle, and how far to look ahead at a crosswalk. */
@@ -166,7 +168,7 @@ const SPECS: Record<BusId, Spec> = {
     },
     url: 'models/roaz.glb', ground: 1.71, z: [-6.3, 6.05], wheelRadius: 0.575,
     wheels: ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'],
-    floor: [[1.2, 0.48]],
+    floor: [[1.2, 0.64]],
     spots: [-4.4, -3.3, -1.3, -0.4, 1.7, 2.7, -2.3, 3.4],
     portraitZ: -4.3,
     setup: setupRoaz,
@@ -226,6 +228,7 @@ const SPECS: Record<BusId, Spec> = {
     },
     url: 'models/liaz.glb', ground: 0, z: [-5.06, 5.62], wheelRadius: 0.485, wheels: WHEELS,
     floor: [[0.45, 1.02], [0.6, 0.71], [0.85, 0.71], [1, 0.45], [1.2, 0.45]],
+    aisleHeight: z => 1.015 + 0.01 * z,
     spots: [0.3, 1.1, 1.9, 2.7, -0.5, -2.6, 3.4, -1.4],
     portraitZ: -2.2,
     setup(model, aniso) {
@@ -293,6 +296,8 @@ const SPECS: Record<BusId, Spec> = {
     floor: [[0.35, 0.77], [0.5, 0.57], [0.75, 0.57], [0.85, 0.43], [0.95, 0.43]],
     spots: [0.9, 0.2, 1.6, 2.3],
     aisle: 0.2,
+    aisleHeight: z => 0.57 + 0.2 * THREE.MathUtils.smoothstep(z, 1.35, 1.6)
+      + 0.11 * THREE.MathUtils.smoothstep(z, 2.05, 2.3),
     portraitZ: -1.5,
     view: { span: 14.4, z: -2.3, ahead: 3 },
     setup(model, aniso) {
@@ -390,6 +395,10 @@ export class Bus {
         this.root.add(m)
       }
     }
+  }
+
+  aisleHeight(z: number) {
+    return this.spec.aisleHeight?.(z) ?? this.heightAt(this.aisle)
   }
 
   /** Height for somebody at this distance from the middle of the bus, down to the pavement. */
