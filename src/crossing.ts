@@ -301,7 +301,7 @@ export class CrossingView {
     return this.started && !this.clear
   }
 
-  update(dt: number): void {
+  update(dt: number, winter: boolean): void {
     this.time += dt
     const { dir, speed } = this.cast
     for (const w of this.walkers) {
@@ -320,7 +320,7 @@ export class CrossingView {
           w.c.wave()
         }
       }
-      w.c.update(dt, moving)
+      w.c.update(dt, moving, winter)
       if (w.balloon) w.balloon.rotation.z = 0.12 + Math.sin(this.time * 1.7) * 0.07
     }
   }

@@ -24,6 +24,20 @@ const capsule = (r: number, len: number) => geo(`cap${r},${len}`, () => new THRE
 const cone = () => geo('cone', () => new THREE.ConeGeometry(1, 1, 12))
 const cyl = (top: number, bot: number) => geo(`cyl${top},${bot}`, () => new THREE.CylinderGeometry(top, bot, 1, 14))
 
+// Radius and height along the seams and padded bands of the jacket.
+const quilted = (key: string, profile: [number, number][]) =>
+  geo(key, () => new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 16))
+const jacket = () => quilted('jacket', [
+  [0, 0.3], [0.2, 0.3], [0.23, 0.32], [0.24, 0.36], [0.22, 0.4],
+  [0.235, 0.44], [0.23, 0.48], [0.205, 0.5], [0.222, 0.54], [0.21, 0.58],
+  [0.19, 0.6], [0.2, 0.63], [0.16, 0.67], [0, 0.67],
+])
+const sleeve = () => quilted('sleeve', [
+  [0, -0.12], [0.059, -0.12], [0.06, -0.09], [0.078, -0.08], [0.079, -0.04],
+  [0.067, -0.02], [0.085, 0.01], [0.085, 0.04], [0.07, 0.06], [0.085, 0.09],
+  [0.08, 0.125], [0.055, 0.155], [0, 0.17],
+])
+
 /** Several transformed copies of a geometry merged into one, so that pairs (eyes, cheeks) cost one mesh. */
 const merged = (key: string, src: () => THREE.BufferGeometry, parts: { p: V3; s: V3; r?: V3 }[]) =>
   geo(key, () => {
@@ -73,6 +87,9 @@ export class Character {
   readonly head = new THREE.Group()
   private legs: THREE.Group[] = []
   private arms: THREE.Group[] = []
+  private sleeves: THREE.Mesh[] = []
+  private readonly shirt = pick(SHIRTS)
+  private coat?: THREE.Group
   private eyes = new THREE.Group()
   private tail?: THREE.Group
   private scale = 1
@@ -85,7 +102,7 @@ export class Character {
   constructor(kind: Kind) {
     this.kind = kind
     const { fur, light, height } = SPECS[kind]
-    const shirt = pick(SHIRTS), pants = pick(PANTS)
+    const shirt = this.shirt, pants = pick(PANTS)
     const bird = kind === 'duck'
     this.root.add(this.body)
     this.body.add(this.upper)
@@ -97,7 +114,7 @@ export class Character {
       this.legs.push(leg)
       const arm = this.group(this.upper, k * 0.185, 0.61, 0)
       arm.rotation.z = k * 0.22
-      this.mesh(arm, capsule(0.052, 0.16), shirt, [0, -0.1, 0])
+      this.sleeves.push(this.mesh(arm, capsule(0.052, 0.16), shirt, [0, -0.1, 0]))
       this.mesh(arm, ball(), fur, [0, -0.245, 0], [0.058, 0.065, 0.058])
       this.arms.push(arm)
     }
@@ -220,7 +237,26 @@ export class Character {
     return m
   }
 
-  update(dt: number, moving: boolean): void {
+  private dress(winter: boolean) {
+    for (const arm of this.sleeves) arm.geometry = winter ? sleeve() : capsule(0.052, 0.16)
+    if (!winter) {
+      this.coat?.removeFromParent()
+      return
+    }
+    if (!this.coat) {
+      const coat = this.coat = new THREE.Group()
+      this.mesh(coat, jacket(), this.shirt, [0, 0, 0], [1, 1, 0.85]).castShadow = true
+      const fleece = 0xfff0cc
+      this.mesh(coat, geo('collar', () => new THREE.TorusGeometry(0.168, 0.052, 8, 24)),
+        fleece, [0, 0.662, 0], [1, 0.92, 1], [Math.PI / 2, 0, 0])
+      this.mesh(coat, capsule(0.013, 0.29), fleece, [0, 0.47, 0.19], [1, 1, 1.6], [-0.12, 0, 0])
+      this.mesh(coat, ball(), 0x253751, [0, 0.56, 0.205], [0.025, 0.036, 0.015])
+    }
+    this.upper.add(this.coat)
+  }
+
+  update(dt: number, moving: boolean, winter: boolean): void {
+    if (winter !== !!this.coat?.parent) this.dress(winter)
     this.time += dt
     this.walk += ((moving ? 1 : 0) - this.walk) * Math.min(1, dt * 8)
     const w = this.walk

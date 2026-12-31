@@ -71,12 +71,12 @@ export class Passengers {
     return !this.all.some(p => p.wantsOut || p.route.length > 0 && p.mode !== 'leaving' || p.mode === 'waiting' && !full && p.char.root.parent!.position.z === 0)
   }
 
-  update(dt: number, stopped: boolean, stop: THREE.Group) {
+  update(dt: number, stopped: boolean, stop: THREE.Group, winter: boolean) {
     if (stopped) {
       for (const p of this.all) if (p.wantsOut && !p.door) this.sendOut(p)
       for (const p of this.all) if (p.mode === 'waiting' && !p.door && p.char.root.parent === stop) this.sendIn(p)
     }
-    for (const p of [...this.all]) this.move(p, dt, stop)
+    for (const p of [...this.all]) this.move(p, dt, stop, winter)
     for (const d of this.bus.doors) d.blocked = this.claims.get(d)?.committed ?? false
   }
 
@@ -123,7 +123,7 @@ export class Passengers {
     p.committed = false
   }
 
-  private move(p: Passenger, dt: number, stop: THREE.Group) {
+  private move(p: Passenger, dt: number, stop: THREE.Group, winter: boolean) {
     // The door was shut before this one reached it: step back and wait.
     if (p.door && !p.committed && !p.door.wantOpen) {
       this.release(p)
@@ -158,7 +158,7 @@ export class Passengers {
     const r = p.char.root.rotation
     const diff = Math.atan2(Math.sin(p.yaw - r.y), Math.cos(p.yaw - r.y))
     r.y += diff * Math.min(1, dt * 9)
-    p.char.update(dt, moving)
+    p.char.update(dt, moving, winter)
   }
 
   private reached(p: Passenger, at: Point, stop: THREE.Group) {
