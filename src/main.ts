@@ -9,7 +9,7 @@ import { CROSSWALK_AT, STOP_GAP, StopView, THEMES, World } from './world'
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = $<HTMLCanvasElement>('view')
 const ui = { controls: $('controls'), doors: $('doors'), go: $('go'), horn: $('horn'), mute: $('mute'), home: $('home'), start: $('start'),
-  dash: $('dash'), wipers: $('wipers'), head: $('head'), blink: $('blink'), cabin: $('cabin') }
+  dash: $('dash'), wipers: $('wipers'), head: $('head'), blink: $('blink'), cabin: $('cabin'), winter: $('winter') }
 
 // ---------- scene ----------
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
@@ -197,7 +197,7 @@ function updateCrossing(dt: number) {
       }
     }
   }
-  crossing.update(dt)
+  crossing.update(dt, world.winter)
   crossing.group.position.z = travel - crosswalk
   crossing.group.visible = Math.abs(travel - crosswalk) < 90
   // Look ahead while the crosswalk matters, return once the bus is past it.
@@ -244,11 +244,11 @@ function step(dt: number) {
       }
     } else travel += speed * dt
   }
-  world.setTravel(travel)
+  world.update(dt, travel, camera.position)
   for (const s of stops) s.group.position.z = travel - (s.group.userData.index ?? 0) * STOP_GAP
   updateCrossing(dt)
   bus.update(dt, speed, accel)
-  people.update(dt, phase === 'stopped' || phase === 'leaving', view(stopIndex).group)
+  people.update(dt, phase === 'stopped' || phase === 'leaving', view(stopIndex).group, world.winter)
   sound.setEngine(speed / VMAX)
   faceFor = Math.max(0, faceFor - dt)
   if (face !== (faceFor > 0 ? 1 : 0)) {
@@ -289,6 +289,11 @@ button(ui.doors, () => pressDoors(mainDoors()))
 button(ui.go, pressGo)
 button(ui.horn, pressHorn)
 button(ui.home, showPicker)
+button(ui.winter, () => {
+  world.setWinter(!world.winter)
+  ui.winter.setAttribute('aria-pressed', String(world.winter))
+  sound.click()
+})
 button(ui.wipers, pressWipers)
 button(ui.head, () => { bus!.gear.head = !bus!.gear.head; sound.click() })
 button(ui.blink, () => { bus!.gear.toggleBlinkers(); sound.click() })
@@ -331,13 +336,13 @@ function showPicker() {
   speed = 0
   sound.setEngine(0)
   ui.start.hidden = false
-  ui.controls.hidden = ui.dash.hidden = ui.mute.hidden = ui.home.hidden = true
+  ui.controls.hidden = ui.dash.hidden = ui.mute.hidden = ui.home.hidden = ui.winter.hidden = true
 }
 
 function play() {
   started = true
   ui.start.hidden = true
-  ui.controls.hidden = ui.dash.hidden = ui.mute.hidden = ui.home.hidden = false
+  ui.controls.hidden = ui.dash.hidden = ui.mute.hidden = ui.home.hidden = ui.winter.hidden = false
   void keepAwake()
 }
 

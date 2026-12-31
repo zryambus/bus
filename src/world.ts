@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Snowfall } from './snowfall'
 
 export const STOP_GAP = 75;
 /** Metres from a stop to the crosswalk after it. */
@@ -226,6 +227,8 @@ const LEAF_COLORS = [0xffffff, 0xd8ecc0, 0xc0d8b8, 0xf0e8b0].map((c) => new THRE
 
 export class World {
   readonly group = new THREE.Group();
+  private snow?: Snowfall
+  private seasonal: { mesh: THREE.Mesh; summer: THREE.Material; winter: THREE.Material }[] = []
   private scroll: { t: THREE.Texture; tile: number }[] = [];
   private buildings: { root: THREE.Group; meshes: THREE.Mesh[]; index: number }[] = [];
   private trunks: THREE.InstancedMesh;
@@ -263,9 +266,20 @@ export class World {
       speckle(g, w, h, 900, ['#76a648', '#467230', '#8cb655', '#3d662c'], 5);
     });
     const blobs: [number, number, number, number][] = [[0, 4, 0, 1.6], [0.8, 3.5, 0.7, 1.1], [-0.6, 3.6, -0.9, 1.2], [0, 5.1, 0.2, 1.1]];
+    const foliage = new THREE.MeshLambertMaterial({ map: leaves })
     this.crowns = pool(
       merge(blobs.map(([x, y, z, r]) => ({ g: new THREE.IcosahedronGeometry(r, 1).translate(x, y, z) }))),
-      new THREE.MeshLambertMaterial({ map: leaves }), T_N);
+      foliage, T_N)
+    // Keep the undersides of the snowy crowns in cool shade.
+    const { color, normal } = this.crowns.geometry.attributes
+    const shade = new THREE.Color(0x93afce), white = new THREE.Color(0xffffff)
+    const tint = new THREE.Color()
+    for (let i = 0; i < color.count; i++) {
+      tint.lerpColors(shade, white, THREE.MathUtils.smoothstep(normal.getY(i), -1, 0.4))
+      color.setXYZ(i, tint.r, tint.g, tint.b)
+    }
+    this.seasonal.push({ mesh: this.crowns, summer: foliage,
+      winter: new THREE.MeshLambertMaterial({ vertexColors: true }) })
 
     this.lamps = pool(merge([
       { g: cyl(0.08, 0.14, 7, 0, 3.5, 0), color: 0x5b6166 },
@@ -335,19 +349,47 @@ export class World {
     const face = lambert({ color: 0x9a978f });
     const faceGeo = new THREE.PlaneGeometry(180, 0.16).rotateY(Math.PI / 2).translate(-9, 0.08, 0);
 
+    const snow = (tile: number, base: string) => tiled(tile, (g, w, h) => {
+      g.fillStyle = base
+      g.fillRect(0, 0, w, h)
+      speckle(g, w, h, 1200, ['#ffffff88', '#b1c9e333', '#c4daef55'], 3)
+      speckle(g, w, h, 3200, ['#ffffff', '#b6d2e8'], 1)
+    })
+    const powder = snow(2, '#edf6ff'), banks = snow(5, '#d6e8fa'), edge = snow(1, '#ffffff')
+    const covered = (x0: number, x1: number, y: number, summer: THREE.Material, winter: THREE.Material, tileX: number, tileZ: number) => {
+      const mesh = strip(x0, x1, y, summer, tileX, tileZ)
+      this.seasonal.push({ mesh, summer, winter })
+      return mesh
+    }
     this.group.add(
       strip(-9, 1.75, 0, asphalt, 6, 6),
       strip(-2.67, -2.53, 0.006, dash, 0.14, 6),
       strip(-5.66, -5.54, 0.006, white),
       strip(-5.36, -5.24, 0.006, white),
-      strip(1.75, 1.95, 0.165, kerb, 0.2, 1),
-      strip(1.95, 9, 0.15, paving, 2, 2),
-      strip(8.7, 30, 0.12, grass, 5, 5),
-      strip(-9.2, -9, 0.165, kerb, 0.2, 1),
-      strip(-13, -9.2, 0.15, paving, 2, 2),
-      strip(-60, -13, 0.12, grass, 5, 5),
+      covered(1.75, 1.95, 0.165, kerb, edge, 0.2, 1),
+      covered(1.95, 9, 0.15, paving, powder, 2, 2),
+      covered(8.7, 30, 0.12, grass, banks, 5, 5),
+      covered(-9.2, -9, 0.165, kerb, edge, 0.2, 1),
+      covered(-13, -9.2, 0.15, paving, powder, 2, 2),
+      covered(-60, -13, 0.12, grass, banks, 5, 5),
       new THREE.Mesh(faceGeo, face),
     );
+  }
+
+  get winter() { return this.snow?.visible ?? false }
+
+  setWinter(enabled: boolean) {
+    if (enabled && !this.snow) {
+      this.snow = new Snowfall()
+      this.group.add(this.snow)
+    }
+    if (this.snow) this.snow.visible = enabled
+    for (const { mesh, summer, winter } of this.seasonal) mesh.material = enabled ? winter : summer
+  }
+
+  update(dt: number, travel: number, camera: THREE.Vector3) {
+    this.setTravel(travel)
+    if (this.snow?.visible) this.snow.update(dt, travel, camera)
   }
 
   setTravel(d: number): void {
@@ -375,7 +417,7 @@ export class World {
       o.updateMatrix();
       this.trunks.setMatrixAt(k, o.matrix);
       this.crowns.setMatrixAt(k, o.matrix);
-      this.crowns.setColorAt(k, LEAF_COLORS[Math.floor(hash(i, 10) * LEAF_COLORS.length)]);
+      this.crowns.setColorAt(k, LEAF_COLORS[this.winter ? 0 : Math.floor(hash(i, 10) * LEAF_COLORS.length)])
     }
 
     o.rotation.set(0, 0, 0);
