@@ -41,3 +41,9 @@ button{border:0;padding:0;cursor:pointer;touch-action:none;outline-offset:4px}
 .spin{display:none;position:absolute;inset:0;margin:auto;width:72px;height:72px;border-radius:50%;border:10px solid #fff;border-top-color:#2f8fd8;animation:spin 1s linear infinite}
 #start .loading .spin{display:block}#start .loading img{opacity:.35}
 @keyframes spin{to{transform:rotate(1turn)}}
+#fullscreen{position:absolute;z-index:2;right:calc(env(safe-area-inset-right) + 60px);top:calc(env(safe-area-inset-top) + 8px);width:44px;height:44px;border-radius:30%;background:#fffb;color:#17324a;box-shadow:0 3px 8px #0002}
+#fullscreen svg{width:24px;height:24px;vertical-align:middle}
+#fullscreen .collapse,#fullscreen.active .expand{display:none}
+#fullscreen.active .collapse{display:inline}
+#fullscreen:not([hidden]) ~ #start{padding-top:calc(env(safe-area-inset-top) + 60px)}
+#fullscreen-hint{position:absolute;z-index:2;top:calc(env(safe-area-inset-top) + 60px);right:calc(env(safe-area-inset-right) + 12px);max-width:min(310px,90vw);padding:12px;border-radius:12px;background:#17324a;color:white;font:16px/1.35 system-ui}

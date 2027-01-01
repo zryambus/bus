@@ -373,7 +373,6 @@ async function choose(card: HTMLElement) {
   const id = card.dataset.bus as BusId
   sound.unlock()
   sound.setVehicle(id)
-  if (matchMedia('(pointer: coarse)').matches && !document.fullscreenElement) void goFullscreen()
   if (bus?.id !== id) {
     loading = true
     card.classList.add('loading')
@@ -390,12 +389,63 @@ async function choose(card: HTMLElement) {
   }
   play()
 }
-async function goFullscreen() {
-  try {
-    await document.documentElement.requestFullscreen()
-    await (screen.orientation as unknown as { lock(o: string): Promise<void> }).lock('landscape')
-  } catch { /* iPhone has neither */ }
+const fullscreen = $('fullscreen')
+const fullscreenHint = $('fullscreen-hint')
+const touchInput = matchMedia('(any-pointer: coarse)')
+const standalone = matchMedia('(display-mode: standalone)')
+const installedFullscreen = matchMedia('(display-mode: fullscreen)')
+const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void }
+const fullscreenDocument = document as Document & {
+  webkitFullscreenElement?: Element
+  webkitExitFullscreen?: () => void
 }
+
+function fullscreenActive() {
+  return Boolean(document.fullscreenElement || fullscreenDocument.webkitFullscreenElement)
+}
+
+function updateFullscreen() {
+  const active = fullscreenActive()
+  fullscreen.hidden = !touchInput.matches || (!active && (standalone.matches || installedFullscreen.matches))
+  fullscreen.classList.toggle('active', active)
+  fullscreen.title = active ? 'Выйти из полного экрана' : 'На весь экран'
+  fullscreen.setAttribute('aria-label', fullscreen.title)
+  fullscreenHint.hidden = true
+}
+
+fullscreen.addEventListener('click', async () => {
+  if (!fullscreenHint.hidden) {
+    fullscreenHint.hidden = true
+    return
+  }
+  try {
+    if (fullscreenActive()) {
+      if (document.exitFullscreen) await document.exitFullscreen()
+      else fullscreenDocument.webkitExitFullscreen?.()
+    } else {
+      if (document.fullscreenEnabled) await root.requestFullscreen({ navigationUI: 'hide' })
+      else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen()
+      else {
+        fullscreenHint.textContent = 'Для игры без вкладок добавьте игру на экран «Домой» через меню браузера и откройте её с иконки.'
+        fullscreenHint.hidden = false
+        return
+      }
+      try {
+        await (screen.orientation as unknown as { lock(o: string): Promise<void> }).lock('landscape')
+      } catch { /* orientation lock is optional */ }
+    }
+  } catch {
+    fullscreenHint.textContent = 'Браузер заблокировал переключение полного экрана.'
+    fullscreenHint.hidden = false
+  }
+})
+document.addEventListener('pointerdown', e => {
+  if (!fullscreen.contains(e.target as Node)) fullscreenHint.hidden = true
+})
+for (const event of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(event, updateFullscreen)
+for (const query of [touchInput, standalone, installedFullscreen]) query.addEventListener('change', updateFullscreen)
+updateFullscreen()
+
 for (const card of ui.start.querySelectorAll<HTMLElement>('[data-bus]')) {
   card.querySelector('.route')!.textContent = routeOf(card.dataset.bus as BusId)
   card.addEventListener('click', () => void choose(card))
