@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { cabinBrightness, receiveCabinLight } from './cabin-light'
 import { Driver, type DriverSpec } from './driver'
 import { Gear, type GearSpec } from './gear'
 import { Pivot } from './pivot'
@@ -70,7 +71,7 @@ interface Spec {
   view?: { span: number; z: number; ahead: number }
   setup(model: THREE.Object3D, aniso: number): void
   /** `pass`: where people walk through, when a handrail stands in the middle. */
-  doors: { z: number; width: number; pass?: number; extra?: boolean; leaves: ([node: string, angle: number] | Slide)[] }[]
+  doors: { z: number; width: number; pass?: number; extra?: boolean; rear?: boolean; leaves: ([node: string, angle: number] | Slide)[] }[]
 }
 
 /** A sliding door: first out of its opening, then along the side. */
@@ -164,7 +165,7 @@ const SPECS: Record<BusId, Spec> = {
         { at: [0.82, 1.33, -6.3], tip: [-0.08, 1.56, -6.27], sweep: 1.3, lean: 0.05 },
         { at: [-0.92, 1.33, -6.27], tip: [-0.02, 1.5, -6.29], sweep: -1.3, lean: 0.05 },
       ],
-      head: [0.99, 0.84, -6.2], blinkers: [[1.1, 0.98, -6.12], [1.3, 1.05, -5], [1.28, 1.05, 5.9]], cabin: [1.12, 0.5, 2.6, -5.85, 5.8],
+      head: [0.99, 0.84, -6.2], blinkers: [[1.1, 0.98, -6.12], [1.3, 1.05, -5], [1.28, 1.05, 5.9]], cabin: [1.29, 0.53, 2.85, -6.2, 6.0],
     },
     url: 'models/roaz.glb', ground: 1.71, z: [-6.3, 6.05], wheelRadius: 0.575,
     wheels: ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'],
@@ -191,7 +192,7 @@ const SPECS: Record<BusId, Spec> = {
         { node: 'wiper_R', at: [0.74, 1.62, -6.83], tip: [0.17, 2.46, -6.83], sweep: 1, lean: 0 },
         { node: 'wiper_L', at: [-0.74, 1.62, -6.83], tip: [-0.17, 2.46, -6.83], sweep: -1, lean: 0 },
       ],
-      head: [0.9, 1.15, -6.95], blinkers: [[1.2, 1.15, -6.9], [1.46, 1.3, -6.35], [1.4, 1.15, 6.9]], cabin: [1.3, 0.5, 3.05, -6.5, 6.6],
+      head: [0.9, 1.15, -6.95], blinkers: [[1.2, 1.15, -6.9], [1.46, 1.3, -6.35], [1.4, 1.15, 6.9]], cabin: [1.48, 0.42, 3.22, -6.93, 7.0],
     },
     url: 'models/ziu.glb', ground: 0, z: [-6.9, 7.05], wheelRadius: 0.65, wheels: WHEELS,
     floor: [[0.6, 0.97], [0.75, 0.7], [0.95, 0.7], [1.1, 0.44], [1.35, 0.44]],
@@ -224,7 +225,7 @@ const SPECS: Record<BusId, Spec> = {
         { node: 'wiper_R', at: [0.525, 1.57, -4.91], tip: [0.17, 2.24, -4.72], sweep: 1.05, lean: 0.25 },
         { node: 'wiper_L', at: [-0.525, 1.57, -4.91], tip: [-0.17, 2.24, -4.72], sweep: -1.05, lean: 0.25 },
       ],
-      head: [0.945, 0.91, -5.05], blinkers: [[0.8, 1.25, -4.98], [1.26, 1.25, -4.55], [1.24, 1, 5.5]], cabin: [1.1, 0.5, 2.6, -4.4, 5.2],
+      head: [0.945, 0.91, -5.05], blinkers: [[0.8, 1.25, -4.98], [1.26, 1.25, -4.55], [1.24, 1, 5.5]], cabin: [1.27, 0.45, 2.78, -5.05, 5.6],
     },
     url: 'models/liaz.glb', ground: 0, z: [-5.06, 5.62], wheelRadius: 0.485, wheels: WHEELS,
     floor: [[0.45, 1.02], [0.6, 0.71], [0.85, 0.71], [1, 0.45], [1.2, 0.45]],
@@ -258,7 +259,7 @@ const SPECS: Record<BusId, Spec> = {
         { node: 'wiper_R', at: [0.95, 1.18, -5.84], tip: [-0.3, 1.38, -5.87], sweep: 1.3, lean: 0.04 },
         { node: 'wiper_L', at: [-1, 1.18, -5.84], tip: [0.18, 1.48, -5.87], sweep: -1.2, lean: 0.04 },
       ],
-      head: [1.03, 0.9, -5.84], blinkers: [[1.1, 1.05, -5.8], [1.25, 0.62, -3.97], [1.1, 1, 6.1]], cabin: [1.1, 0.45, 2.4, -5.4, 5.6],
+      head: [1.03, 0.9, -5.84], blinkers: [[1.1, 1.05, -5.8], [1.25, 0.62, -3.97], [1.1, 1, 6.1]], cabin: [1.27, 0.38, 2.71, -5.9, 6.12],
     },
     url: 'models/kamaz.glb', ground: 0, z: [-5.9, 6.14], wheelRadius: 0.515, wheels: WHEELS,
     floor: [[1.05, 0.46], [1.2, 0.43]],
@@ -290,7 +291,7 @@ const SPECS: Record<BusId, Spec> = {
         { node: 'wiper_R', at: [0.035, 1.35, -2.94], tip: [0.86, 1.43, -2.72], sweep: -1.35, lean: 0.85 },
         { node: 'wiper_L', at: [-0.72, 1.35, -2.845], tip: [0.14, 1.42, -2.84], sweep: -1.35, lean: 0.85 },
       ],
-      head: [0.74, 0.99, -3.45], blinkers: [[0.86, 1, -3.3], [1, 1.2, -2.7], [0.95, 1.1, 3.6]], cabin: [0.78, 0.5, 2.1, -1.95, 3.4],
+      head: [0.74, 0.99, -3.45], blinkers: [[0.86, 1, -3.3], [1, 1.2, -2.7], [0.95, 1.1, 3.6]], cabin: [0.94, 0.45, 2.33, -2.96, 3.66],
     },
     url: 'models/crafter.glb', ground: 0, z: [-3.71, 3.7], wheelRadius: 0.343, wheels: WHEELS,
     floor: [[0.35, 0.77], [0.5, 0.57], [0.75, 0.57], [0.85, 0.43], [0.95, 0.43]],
@@ -311,7 +312,7 @@ const SPECS: Record<BusId, Spec> = {
       // People keep clear of the handrail, which stands behind the middle of the opening.
       { z: -0.48, width: 1.55, pass: -0.87, leaves: [{ slide: 'slide_1', out: 0.142, back: 1.42 }] },
       { z: -1.95, width: 0.8, extra: true, leaves: [['door_front', 1.29]] },
-      { z: 3.6, width: 0.5, extra: true, leaves: [['door_back_R', 1.75], ['door_back_L', -1.75]] },
+      { z: 3.6, width: 0.5, extra: true, rear: true, leaves: [['door_back_R', 1.75], ['door_back_L', -1.75]] },
     ],
   },
 }
@@ -329,6 +330,8 @@ export class Bus {
   readonly view: { span: number; z: number; ahead: number }
   readonly aisle: number
   readonly gear: Gear
+  private doorLights = new THREE.Group()
+  private doorBeams: { door: Door; light: THREE.SpotLight; angle: number }[] = []
   private driver: Driver
   private wheels: Pivot[]
   private roll = 0
@@ -368,6 +371,9 @@ export class Bus {
       return m
     }
     this.hit = box(2.5, 3, spec.z[1] - spec.z[0], 0, 1.6, (spec.z[0] + spec.z[1]) / 2)
+    this.body.add(this.doorLights)
+    this.doorLights.visible = false
+    const [halfWidth, , ceiling] = spec.gear.cabin
     for (const d of spec.doors) {
       const leaves = d.leaves.map(l => {
         if (Array.isArray(l)) {
@@ -380,10 +386,42 @@ export class Bus {
       const door = new Door(d.z, d.pass ?? d.z, leaves, box(0.5, 2.6, d.extra ? d.width : d.width + 0.3, 1.3, 1.5, d.z))
       door.main = !d.extra
       this.doors.push(door)
+
+      // Aim from the upper threshold towards the pavement outside each opening.
+      const light = new THREE.SpotLight(0xffdfab, 0, 5.5)
+      const width = d.rear ? halfWidth * 2 : d.width
+      const angle = Math.atan2(width / 2 + 0.85, 2.2)
+      light.penumbra = 0.72
+      light.position.set(d.rear ? 0 : halfWidth, ceiling - 0.5, d.z)
+      light.target.position.set(d.rear ? 0 : halfWidth + 1.65, 0.15, d.z + (d.rear ? 1.65 : 0))
+      this.doorLights.add(light, light.target)
+      this.doorBeams.push({ door, light, angle })
     }
     this.gear = new Gear(this.body, spec.gear, node)
     this.driver = new Driver(spec.driver)
     this.body.add(this.driver)
+    const wheels = new Set<THREE.Object3D>()
+    for (const name of spec.wheels) node(name).traverse(part => wheels.add(part))
+    const litMaterials = new Set<THREE.MeshStandardMaterial>()
+    this.body.traverse(o => {
+      if (!(o instanceof THREE.Mesh) || wheels.has(o)) return
+      for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (mat instanceof THREE.MeshStandardMaterial) litMaterials.add(mat)
+      }
+    })
+    // Only split a wheel material if another part of the bus also uses it.
+    const wheelMaterials = new Map<THREE.Material, THREE.Material>()
+    const isolateWheel = (mat: THREE.Material) => {
+      if (!(mat instanceof THREE.MeshStandardMaterial) || !litMaterials.has(mat)) return mat
+      if (!wheelMaterials.has(mat)) wheelMaterials.set(mat, mat.clone())
+      return wheelMaterials.get(mat)!
+    }
+    for (const part of wheels) {
+      if (part instanceof THREE.Mesh) {
+        part.material = Array.isArray(part.material) ? part.material.map(isolateWheel) : isolateWheel(part.material)
+      }
+    }
+    for (const mat of litMaterials) receiveCabinLight(mat)
     for (const s of spec.signs) this.body.add(makeSign(spec.route, s, aniso))
     this.wheels = spec.wheels.map(n => new Pivot(node(n), RIGHT))
     if (id === 'ziu') {
@@ -430,6 +468,14 @@ export class Bus {
     this.t += dt
     for (const d of this.doors) d.update(dt)
     this.gear.update(dt)
+    this.doorLights.visible = cabinBrightness.value > 0 && this.doors.some(d => d.pos > 0)
+    if (this.doorLights.visible) {
+      for (const { door, light, angle } of this.doorBeams) {
+        const open = THREE.MathUtils.smoothstep(door.pos, 0, 1)
+        light.angle = angle * (0.32 + 0.68 * open)
+        light.intensity = 30 * cabinBrightness.value * open
+      }
+    }
     this.driver.update(dt, this.doors.some(d => d.pos > 0))
     this.roll = (this.roll + (speed * dt) / this.spec.wheelRadius) % (Math.PI * 2)
     for (const w of this.wheels) w.set(-this.roll)

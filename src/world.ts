@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { Footprints } from './footprints'
+import { FAR_LAMP_X, NEAR_LAMP_X, LAMP_SPACING, ONCOMING_CARS, ONCOMING_LANE_X, carNoseZ, lampZ, streetBrightness, receiveStreetLight } from './street-light'
 import { Snowfall } from './snowfall'
 import { Character, KINDS, type Kind } from './characters'
 import { walkingCompanions } from './crossing'
@@ -85,7 +86,7 @@ const FRONT_AXLE = -1.38, REAR_AXLE = 1.29
 
 /** Two-door fastback, from the low nose (-Z) to the high rear edge (+Z). */
 function carGeometry() {
-  const paint: Part[] = [], trim: Part[] = [], glazing: Part[] = []
+  const paint: Part[] = [], trim: Part[] = [], glazing: Part[] = [], headlights: Part[] = []
   type Point = [number, number, number]
   const panel = (parts: Part[], corners: Point[], color = 0xffffff) => {
     const g = new THREE.BufferGeometry()
@@ -166,7 +167,7 @@ function carGeometry() {
       const dark = band === 0 || intake
       const face = [left[j], left[j + 1], right[j]]
       if (j < left.length - 2) face.splice(2, 0, right[j + 1])
-      panel(lamp || dark ? trim : paint, face, lamp ? 0xe7f4ff : dark ? 0x303235 : 0xffffff)
+      panel(lamp ? headlights : dark ? trim : paint, face, lamp ? 0xe7f4ff : dark ? 0x303235 : 0xffffff)
     }
     panel(trim, [[0, left[0][1], shoulder[0][2]], left[0], right[0]], 0x303235)
     left = right
@@ -252,7 +253,7 @@ function carGeometry() {
     g.computeVertexNormals()
     return g
   }
-  return { body: toCreasedNormals(curveRear(paint), Math.PI / 4), trim: curveRear(trim), glass: curveRear(glazing) }
+  return { body: toCreasedNormals(curveRear(paint), Math.PI / 4), trim: curveRear(trim), glass: curveRear(glazing), headlights: merge(headlights) }
 }
 
 /** One wheel, with its alloy face pointing along +X. */
@@ -417,8 +418,8 @@ const SIDEWALK_KINDS: Kind[] = [...KINDS, 'squirrel', 'hedgehog']
 const WALKING_SPEEDS = [0.85, 1.03, 1.15, 0.76]
 const B_STEP = 24, B_N = 9;
 const T_STEP = 8, T_N = 25;
-const L_STEP = 24, L_N = 9;
-const CAR_SPACING = 38, C_N = 7
+const L_N = 9
+const CAR_SPACING = 38
 const CAR_SPEED = 4, CAR_ACCEL = 2.5, CAR_BRAKE = 4
 const QUEUE_SPACING = 6.5, CAR_STOP_OFFSET = 5
 const CAR_COLORS = [0xda423a, 0x397cca, 0xf2bd43, 0x359a80, 0xf1ede4, 0x9156ad, 0xe78139].map((c) => new THREE.Color(c));
@@ -433,12 +434,16 @@ export class World {
   private trunks: THREE.InstancedMesh;
   private crowns: THREE.InstancedMesh;
   private lamps: THREE.InstancedMesh;
+  private lampFaces: THREE.InstancedMesh
+  private carHeadlights: THREE.InstancedMesh
+  private lampMaterial = new THREE.MeshLambertMaterial({ color: 0xfff0cc, emissive: 0xffdda1, emissiveIntensity: 0 })
+  private headlightMaterial = new THREE.MeshLambertMaterial({ color: 0xe7f4ff, emissive: 0xfff2d5, emissiveIntensity: 0 })
   private carBody: THREE.InstancedMesh;
   private carTrim: THREE.InstancedMesh;
   private carGlass: THREE.InstancedMesh
   private carWheels: THREE.InstancedMesh
   // Route distance decreases as oncoming cars drive towards the bus.
-  private cars = Array.from({ length: C_N }, (_, slot) => ({
+  private cars = Array.from({ length: ONCOMING_CARS }, (_, slot) => ({
     slot, distance: -RANGE + slot * CAR_SPACING, speed: CAR_SPEED, wheelAngle: 0,
   }))
   private dummy = new THREE.Object3D();
@@ -526,23 +531,35 @@ export class World {
       { g: cyl(0.08, 0.14, 7, 0, 3.5, 0), color: 0x5b6166 },
       { g: box(1.6, 0.1, 0.1, 0.8, 6.95, 0), color: 0x5b6166 },
       { g: box(0.6, 0.18, 0.3, 1.7, 6.9, 0), color: 0xd9dcd6 },
-    ]), solid, L_N);
+    ]), solid, 2 * L_N);
 
+    this.lampFaces = pool(box(0.52, 0.045, 0.26, 1.7, 6.8, 0), this.lampMaterial, 2 * L_N)
     const car = carGeometry()
-    this.carBody = pool(car.body, new THREE.MeshStandardMaterial({ metalness: 0.32, roughness: 0.28 }), C_N)
+    this.carHeadlights = pool(car.headlights, this.headlightMaterial, ONCOMING_CARS)
+    this.carBody = pool(car.body, new THREE.MeshStandardMaterial({ metalness: 0.32, roughness: 0.28 }), ONCOMING_CARS)
     this.carGlass = pool(car.glass, new THREE.MeshStandardMaterial({
       vertexColors: true, metalness: 0.48, roughness: 0.12,
-    }), C_N)
-    this.carWheels = pool(carWheelGeometry(), solid, C_N * 4)
-    this.carTrim = pool(car.trim, solid, C_N)
+    }), ONCOMING_CARS)
+    this.carWheels = pool(carWheelGeometry(), solid, ONCOMING_CARS * 4)
+    this.carTrim = pool(car.trim, solid, ONCOMING_CARS)
 
     for (let i = 0; i < T_N; i++) this.crowns.setColorAt(i, LEAF_COLORS[0]);
-    for (let i = 0; i < C_N; i++) this.carBody.setColorAt(i, CAR_COLORS[i % CAR_COLORS.length])
+    for (let i = 0; i < ONCOMING_CARS; i++) this.carBody.setColorAt(i, CAR_COLORS[i % CAR_COLORS.length])
     this.setTravel(0);
   }
 
+  setNight(darkness: number) {
+    streetBrightness.value = THREE.MathUtils.smoothstep(darkness, 0.15, 0.88)
+    this.lampMaterial.emissiveIntensity = streetBrightness.value * 3
+    this.headlightMaterial.emissiveIntensity = streetBrightness.value * 4
+  }
+
   private buildGround() {
-    const lambert = (p: THREE.MeshLambertMaterialParameters) => new THREE.MeshLambertMaterial(p);
+    const lambert = (params: THREE.MeshLambertMaterialParameters) => {
+      const material = new THREE.MeshLambertMaterial(params)
+      receiveStreetLight(material)
+      return material
+    }
     const tiled = (tile: number, draw: Draw, extra: THREE.MeshLambertMaterialParameters = {}) => {
       const t = canvasTexture(256, 256, draw);
       this.scroll.push({ t, tile });
@@ -689,26 +706,37 @@ export class World {
 
     o.rotation.set(0, 0, 0);
     o.scale.setScalar(1);
-    first = Math.floor((d - RANGE) / L_STEP);
+    lampZ.value = mod(d - 4, LAMP_SPACING)
+    first = Math.floor((d - RANGE) / LAMP_SPACING);
     for (let k = 0; k < L_N; k++) {
       const i = first + mod(k - first, L_N);
-      o.position.set(-12.4, 0.1, d - i * L_STEP - 4);
+      const z = d - i * LAMP_SPACING - 4
+      o.rotation.y = 0
+      o.position.set(FAR_LAMP_X - 1.7, 0.1, z)
       o.updateMatrix();
       this.lamps.setMatrixAt(k, o.matrix);
+      this.lampFaces.setMatrixAt(k, o.matrix)
+      o.rotation.y = Math.PI
+      o.position.set(NEAR_LAMP_X + 1.7, 0.1, z + LAMP_SPACING / 2)
+      o.updateMatrix()
+      this.lamps.setMatrixAt(k + L_N, o.matrix)
+      this.lampFaces.setMatrixAt(k + L_N, o.matrix)
     }
 
     for (const car of this.cars) {
       o.rotation.set(0, Math.PI, 0)
-      o.position.set(-7.3, 0, d - car.distance)
+      o.position.set(ONCOMING_LANE_X, 0, d - car.distance)
+      carNoseZ.value[car.slot] = o.position.z + 2.0
       o.updateMatrix()
       this.carBody.setMatrixAt(car.slot, o.matrix)
       this.carTrim.setMatrixAt(car.slot, o.matrix)
+      this.carHeadlights.setMatrixAt(car.slot, o.matrix)
       this.carGlass.setMatrixAt(car.slot, o.matrix)
       let wheel = car.slot * 4
       for (const side of [-1, 1]) {
         o.rotation.set(car.wheelAngle, side > 0 ? 0 : Math.PI, 0)
         for (const axle of [FRONT_AXLE, REAR_AXLE]) {
-          o.position.set(-7.3 + side * 0.81, TYRE_RADIUS, d - car.distance - axle)
+          o.position.set(ONCOMING_LANE_X + side * 0.81, TYRE_RADIUS, d - car.distance - axle)
           o.updateMatrix()
           this.carWheels.setMatrixAt(wheel++, o.matrix)
         }
@@ -718,6 +746,8 @@ export class World {
     this.trunks.instanceMatrix.needsUpdate = true;
     this.crowns.instanceMatrix.needsUpdate = true;
     this.lamps.instanceMatrix.needsUpdate = true;
+    this.lampFaces.instanceMatrix.needsUpdate = true
+    this.carHeadlights.instanceMatrix.needsUpdate = true
     this.carBody.instanceMatrix.needsUpdate = true;
     this.carTrim.instanceMatrix.needsUpdate = true;
     this.carWheels.instanceMatrix.needsUpdate = true

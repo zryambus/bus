@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { receiveStreetLight } from './street-light'
+import { receiveCabinLight } from './cabin-light'
 
 export type Kind = 'bear' | 'bunny' | 'cat' | 'fox' | 'elephant' | 'duck' | 'dog' | 'frog' | 'squirrel' | 'hedgehog'
 export const KINDS: Kind[] = ['bear', 'bunny', 'cat', 'fox', 'elephant', 'duck', 'dog', 'frog']
@@ -15,7 +17,12 @@ const geo = (key: string, make: () => THREE.BufferGeometry) => {
 const mats = new Map<number, THREE.MeshStandardMaterial>()
 const mat = (color: number) => {
   let m = mats.get(color)
-  if (!m) mats.set(color, (m = new THREE.MeshStandardMaterial({ color, roughness: 0.85 })))
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: 0.85 })
+    receiveCabinLight(m)
+    receiveStreetLight(m, true)
+    mats.set(color, m)
+  }
   return m
 }
 

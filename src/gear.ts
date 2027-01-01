@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { cabinBrightness, setCabinBounds } from './cabin-light'
 import { Pivot } from './pivot'
 
 type V3 = [x: number, y: number, z: number]
@@ -55,7 +56,6 @@ export class Gear {
   private wipe = -1 // time since the wipers were started, -1: at rest
   private headlights = new THREE.Group()
   private blinkers = new THREE.Group()
-  private room: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>
   private roomLit = 0
   private wipers: { pivot: Pivot; sweep: number }[] = []
   private drops: THREE.InstancedMesh
@@ -83,11 +83,7 @@ export class Gear {
     this.headlights.add(pool)
     body.add(this.headlights, this.blinkers)
 
-    // A veil of warm light just behind the windows: real lamps would cost a phone far more.
-    const [half, y0, y1, z0, z1] = spec.cabin
-    this.room = new THREE.Mesh(new THREE.BoxGeometry(half * 2, y1 - y0, z1 - z0), new THREE.MeshBasicMaterial(ADD))
-    this.room.position.set(0, (y0 + y1) / 2, (z0 + z1) / 2)
-    body.add(this.room)
+    setCabinBounds(...spec.cabin)
 
     for (const w of spec.wipers) {
       const hub = new THREE.Vector3(...w.at), arm = new THREE.Vector3(...w.tip).sub(hub)
@@ -133,8 +129,7 @@ export class Gear {
     this.headlights.visible = this.head
     this.blinkers.visible = this.blinkLit
     this.roomLit = THREE.MathUtils.clamp(this.roomLit + (this.cabin ? dt : -dt) * 5, 0, 1)
-    this.room.visible = this.roomLit > 0
-    this.room.material.color.set(0x9c6a20).multiplyScalar(this.roomLit)
+    cabinBrightness.value = this.roomLit
 
     if (!this.wiping) return
     const pass = Math.ceil(this.wipe / (STROKE / 2))

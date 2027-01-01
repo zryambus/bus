@@ -40,6 +40,8 @@ export class Passengers {
     this.conductor = Conductor.create(bus)
   }
 
+  private get capacity() { return this.bus.spots.length - (this.conductor ? 1 : 0) }
+
   /** Puts new people at a stop, before it comes into view. */
   populate(stop: THREE.Group) {
     for (const p of this.all.filter(p => p.char.root.parent === stop)) this.remove(p)
@@ -62,7 +64,7 @@ export class Passengers {
     const riders = this.all.filter(p => p.mode === 'riding')
     for (const p of riders) p.stops++
     const old = riders.filter(p => p.stops > 0).sort((a, b) => b.stops - a.stops)
-    const n = Math.min(old.length, Math.max(riders.length - (this.bus.spots.length - 3), 1 + Math.floor(Math.random() * 3)))
+    const n = Math.min(old.length, Math.max(riders.length - (this.capacity - 3), 1 + Math.floor(Math.random() * 3)))
     for (let i = 0; i < n; i++) old[i].wantsOut = true
   }
 
@@ -72,7 +74,7 @@ export class Passengers {
 
   /** Nobody left who wants in or out. */
   get settled() {
-    const full = this.all.filter(p => p.mode === 'riding').length >= this.bus.spots.length
+    const full = this.all.filter(p => p.mode === 'riding').length >= this.capacity
     return !this.all.some(p => p.wantsOut || p.route.length > 0 && p.mode !== 'leaving' || p.mode === 'waiting' && !full && p.char.root.parent!.position.z === 0)
   }
 

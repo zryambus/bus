@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { cabinNight } from './cabin-light'
 import { Bus, routeOf, type BusId, type Door } from './bus'
 import { CrossingView } from './crossing'
 import { Passengers } from './passengers'
@@ -22,7 +23,8 @@ scene.background = new THREE.Color(SKY)
 scene.fog = new THREE.Fog(SKY, 45, 95)
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture
 scene.environmentIntensity = 0.45
-scene.add(new THREE.HemisphereLight(0xdcefff, 0x8a8272, 1.1))
+const ambient = new THREE.HemisphereLight(0xdcefff, 0x8a8272, 1.1)
+scene.add(ambient)
 const sun = new THREE.DirectionalLight(0xfff1d8, 2.6)
 sun.position.set(14, 18, -9)
 sun.castShadow = true
@@ -208,8 +210,38 @@ function updateCrossing(dt: number) {
   }
 }
 
-function step(dt: number) {
+const HALF_CYCLE = 300, TWILIGHT = 50
+const daySky = new THREE.Color(SKY), duskSky = new THREE.Color(0xcc8d86), nightSky = new THREE.Color(0x101c35)
+const daylight = sun.color.clone(), sunset = new THREE.Color(0xffaa72), moonlight = new THREE.Color(0x9bb7ed)
+let playTime = 0, night = 0
+
+function updateDaylight(elapsed: number) {
+  playTime += elapsed
+  if (playTime < HALF_CYCLE) return
+  const sinceDusk = (playTime - HALF_CYCLE) % (2 * HALF_CYCLE)
+  const transition = THREE.MathUtils.smoothstep(sinceDusk % HALF_CYCLE, 0, TWILIGHT)
+  const darkness = sinceDusk < HALF_CYCLE ? transition : 1 - transition
+  if (night === darkness) return
+  night = darkness
+  cabinNight.value = night
+  const sky = scene.background as THREE.Color
+  if (night < 0.5) {
+    sky.lerpColors(daySky, duskSky, night * 2)
+    sun.color.lerpColors(daylight, sunset, night * 2)
+  } else {
+    sky.lerpColors(duskSky, nightSky, night * 2 - 1)
+    sun.color.lerpColors(sunset, moonlight, night * 2 - 1)
+  }
+  scene.fog!.color.copy(sky)
+  sun.intensity = THREE.MathUtils.lerp(2.6, 0.11, night)
+  ambient.intensity = THREE.MathUtils.lerp(1.1, 0.09, night)
+  scene.environmentIntensity = THREE.MathUtils.lerp(0.45, 0.018, night)
+  world.setNight(night)
+}
+
+function step(dt: number, elapsed = dt) {
   if (!bus) return
+  updateDaylight(elapsed)
   let accel = 0
   if (phase === 'leaving' && bus.doors.every(d => d.isClosed)) {
     people.onDepart(view(stopIndex).group)
@@ -343,6 +375,7 @@ function showPicker() {
 }
 
 function play() {
+  last = performance.now()
   started = true
   ui.start.hidden = true
   ui.controls.hidden = ui.dash.hidden = ui.mute.hidden = ui.home.hidden = ui.winter.hidden = false
@@ -454,11 +487,12 @@ for (const card of ui.start.querySelectorAll<HTMLElement>('[data-bus]')) {
 
 // ---------- loop ----------
 let last = 0, slow = 0
+document.addEventListener('visibilitychange', () => { last = performance.now() })
 function frame(now: number) {
   const raw = (now - last) / 1000
   last = now
   const dt = Math.min(raw, 0.05)
-  if (dt > 0 && started) step(dt)
+  if (dt > 0 && started && !document.hidden) step(dt, raw)
   updateUi()
   renderer.render(scene, camera)
   // Too slow for this phone: lower the resolution, not the frame rate.

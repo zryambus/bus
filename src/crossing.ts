@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { receiveStreetLight } from './street-light'
 import { Character, type Kind } from './characters'
 
 export type CrossingKind = 'light' | 'zebra'
@@ -12,7 +13,11 @@ const once = <T>(key: string, make: () => T): T => {
   return cache.get(key) as T
 }
 const mat = (color: number, side: THREE.Side = THREE.FrontSide) =>
-  once(`mat${color},${side}`, () => new THREE.MeshStandardMaterial({ color, roughness: 0.7, side }))
+  once(`mat${color},${side}`, () => {
+    const material = new THREE.MeshStandardMaterial({ color, roughness: 0.7, side })
+    receiveStreetLight(material)
+    return material
+  })
 const merge = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))
 const mesh = (parent: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => {
   const o = new THREE.Mesh(g, m)
