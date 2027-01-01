@@ -1,6 +1,8 @@
 import * as THREE from 'three'
+import { receiveStreetLight } from './street-light'
+import { receiveCabinLight } from './cabin-light'
 
-export type Kind = 'bear' | 'bunny' | 'cat' | 'fox' | 'elephant' | 'duck' | 'dog' | 'frog'
+export type Kind = 'bear' | 'bunny' | 'cat' | 'fox' | 'elephant' | 'duck' | 'dog' | 'frog' | 'squirrel' | 'hedgehog'
 export const KINDS: Kind[] = ['bear', 'bunny', 'cat', 'fox', 'elephant', 'duck', 'dog', 'frog']
 
 type V3 = [number, number, number]
@@ -15,7 +17,12 @@ const geo = (key: string, make: () => THREE.BufferGeometry) => {
 const mats = new Map<number, THREE.MeshStandardMaterial>()
 const mat = (color: number) => {
   let m = mats.get(color)
-  if (!m) mats.set(color, (m = new THREE.MeshStandardMaterial({ color, roughness: 0.85 })))
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: 0.85 })
+    receiveCabinLight(m)
+    receiveStreetLight(m, true)
+    mats.set(color, m)
+  }
   return m
 }
 
@@ -72,6 +79,8 @@ const SPECS: Record<Kind, Spec> = {
   duck: { fur: 0xffd93d, light: 0xf5901e, height: 1.15 },
   dog: { fur: 0xd9a55c, light: 0xf7e6c6, height: 1.35 },
   frog: { fur: 0x72c14b, light: 0xd6ec9c, height: 1.15 },
+  squirrel: { fur: 0xc36a31, light: 0xffdbac, height: 1.3 },
+  hedgehog: { fur: 0xc69b78, light: 0xf1d1ac, height: 1.18 },
 }
 const SHIRTS = [0xe4483f, 0x3f7fd6, 0x37a86b, 0xf2a93b, 0x9a62c4, 0xef7fa6, 0x2bb3b8]
 const PANTS = [0x3d4a6b, 0x6b4f3a, 0x4a4f57, 0x2f6f8f]
@@ -157,6 +166,32 @@ export class Character {
     const mouth = () => this.mesh(h, ball(), DARK, [0, -0.125, 0.232], [0.035, 0.012, 0.012])
 
     switch (kind) {
+      case 'squirrel': {
+        pointEars(0.135, 0.255, 0.065, 0.22, light)
+        this.mesh(h, merged('squirrelTufts', cone, pair(0.16, 0.36, -0.015, [0.035, 0.13, 0.035], [-0.2, 0, -0.25])), 0x814326, [0, 0, 0])
+        muzzle(0.09, 0.065, 0.06, DARK)
+        const t = tail()
+        this.mesh(t, ball(), fur, [0, 0.22, -0.23], [0.17, 0.34, 0.17], [-0.45, 0, 0])
+        this.mesh(t, ball(), 0xdf8848, [0, 0.48, -0.29], [0.14, 0.18, 0.16], [0.5, 0, 0])
+        break
+      }
+      case 'hedgehog': {
+        const quills = 0x664334
+        this.mesh(h, ball(), quills, [0, 0.025, -0.085], [0.27, 0.25, 0.22])
+        const spikes = [0.45, 0.95, 1.45, 1.95].flatMap((angle, row) =>
+          Array.from({ length: 9 }, (_, i) => {
+            const azimuth = (i - 4 + row % 2 * 0.25) * 0.42
+            const x = Math.sin(angle) * Math.sin(azimuth)
+            const y = Math.cos(angle)
+            const z = -Math.sin(angle) * Math.cos(azimuth)
+            return { p: [0.27 * x, 0.025 + 0.25 * y, -0.085 + 0.22 * z] as V3,
+              s: [0.054, 0.135, 0.054] as V3, r: [Math.atan2(z, y), 0, -Math.asin(x)] as V3 }
+          }))
+        this.mesh(h, merged('hedgehogQuills', cone, spikes), 0x875b43, [0, 0, 0])
+        this.mesh(h, cone(), light, [0, -0.07, 0.245], [0.105, 0.19, 0.09], [Math.PI / 2, 0, 0])
+        this.mesh(h, ball(), DARK, [0, -0.07, 0.338], [0.032, 0.028, 0.03])
+        break
+      }
       case 'bear':
         roundEars(0.18, 0.19, 0.092)
         muzzle(0.11, 0.08, 0.07, DARK)
@@ -274,12 +309,12 @@ export class Character {
     this.upper.add(this.coat)
   }
 
-  update(dt: number, moving: boolean, winter: boolean): void {
+  update(dt: number, moving: boolean, winter: boolean, strideRate = 1): void {
     if (winter !== !!this.coat?.parent) this.dress(winter)
     this.time += dt
     this.walk += ((moving ? 1 : 0) - this.walk) * Math.min(1, dt * 8)
     const w = this.walk
-    if (w > 0.001) this.phase += dt * 8.5
+    if (w > 0.001) this.phase += dt * 8.5 * strideRate
     const s = Math.sin(this.phase)
 
     this.legs.forEach((leg, i) => {

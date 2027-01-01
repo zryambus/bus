@@ -35,24 +35,25 @@ export class Conductor {
     return taken.has(spot) ? undefined : spot
   }
 
-  /** Keep a pair of adjacent places free when possible, without reducing capacity. */
+  /** Keep the conductor’s destination free, and leave walking room when seats allow. */
   passengerSpot(taken: Set<number>) {
     const next = this.neighbor(taken, this.direction) ?? this.neighbor(taken, -this.direction)
-    const free = this.bus.spots.findIndex((_, i) => !taken.has(i) && i !== this.spot && i !== next)
+    const available = (i: number) => i !== this.spot && !taken.has(i)
+      && Math.abs(this.bus.spots[i] - this.cat.root.position.z) >= 0.68
+    const free = this.bus.spots.findIndex((_, i) => available(i) && i !== next)
     if (free >= 0) return free
-    return next ?? (taken.has(this.spot) ? -1 : this.spot)
+    return next !== undefined && available(next) ? next : -1
   }
 
   update(dt: number, winter: boolean, taken: Set<number>, boarding: boolean, passing = false) {
     const { position, rotation } = this.cat.root
     const { spots, aisle } = this.bus
-    const occupied = taken.has(this.spot)
     // Opening the doors alone must not push the conductor into the seats.
-    const lane = passing || occupied ? aisle - 0.55 : aisle
+    const lane = passing ? aisle - 0.55 : aisle
     position.x = THREE.MathUtils.damp(position.x, lane, 9, dt)
 
     const atSpot = Math.abs(position.z - spots[this.spot]) < 0.001
-    if (!boarding && (atSpot || occupied)) {
+    if (!boarding && atSpot) {
       this.pause = Math.max(0, this.pause - dt)
       if (!this.pause && this.neighbor(taken, this.direction) !== undefined) {
         this.index += this.direction
@@ -63,7 +64,7 @@ export class Conductor {
     }
 
     const delta = spots[this.spot] - position.z
-    const moving = !taken.has(this.spot) && Math.abs(delta) > 0.001
+    const moving = !atSpot
     const yaw = moving ? (delta > 0 ? 0 : Math.PI) : Math.PI / 2
     rotation.y = THREE.MathUtils.damp(rotation.y, yaw, 8, dt)
     this.cat.head.rotation.y = THREE.MathUtils.damp(this.cat.head.rotation.y, moving ? Math.sign(delta) * 0.45 : 0, 6, dt)

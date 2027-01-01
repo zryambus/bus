@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { cabinNight } from './cabin-light'
 import { Bus, routeOf, type BusId, type Door } from './bus'
 import { CrossingView } from './crossing'
 import { Passengers } from './passengers'
@@ -22,7 +23,8 @@ scene.background = new THREE.Color(SKY)
 scene.fog = new THREE.Fog(SKY, 45, 95)
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture
 scene.environmentIntensity = 0.45
-scene.add(new THREE.HemisphereLight(0xdcefff, 0x8a8272, 1.1))
+const ambient = new THREE.HemisphereLight(0xdcefff, 0x8a8272, 1.1)
+scene.add(ambient)
 const sun = new THREE.DirectionalLight(0xfff1d8, 2.6)
 sun.position.set(14, 18, -9)
 sun.castShadow = true
@@ -208,8 +210,38 @@ function updateCrossing(dt: number) {
   }
 }
 
-function step(dt: number) {
+const HALF_CYCLE = 300, TWILIGHT = 50
+const daySky = new THREE.Color(SKY), duskSky = new THREE.Color(0xcc8d86), nightSky = new THREE.Color(0x101c35)
+const daylight = sun.color.clone(), sunset = new THREE.Color(0xffaa72), moonlight = new THREE.Color(0x9bb7ed)
+let playTime = 0, night = 0
+
+function updateDaylight(elapsed: number) {
+  playTime += elapsed
+  if (playTime < HALF_CYCLE) return
+  const sinceDusk = (playTime - HALF_CYCLE) % (2 * HALF_CYCLE)
+  const transition = THREE.MathUtils.smoothstep(sinceDusk % HALF_CYCLE, 0, TWILIGHT)
+  const darkness = sinceDusk < HALF_CYCLE ? transition : 1 - transition
+  if (night === darkness) return
+  night = darkness
+  cabinNight.value = night
+  const sky = scene.background as THREE.Color
+  if (night < 0.5) {
+    sky.lerpColors(daySky, duskSky, night * 2)
+    sun.color.lerpColors(daylight, sunset, night * 2)
+  } else {
+    sky.lerpColors(duskSky, nightSky, night * 2 - 1)
+    sun.color.lerpColors(sunset, moonlight, night * 2 - 1)
+  }
+  scene.fog!.color.copy(sky)
+  sun.intensity = THREE.MathUtils.lerp(2.6, 0.11, night)
+  ambient.intensity = THREE.MathUtils.lerp(1.1, 0.09, night)
+  scene.environmentIntensity = THREE.MathUtils.lerp(0.45, 0.018, night)
+  world.setNight(night)
+}
+
+function step(dt: number, elapsed = dt) {
   if (!bus) return
+  updateDaylight(elapsed)
   let accel = 0
   if (phase === 'leaving' && bus.doors.every(d => d.isClosed)) {
     people.onDepart(view(stopIndex).group)
@@ -244,11 +276,14 @@ function step(dt: number) {
       }
     } else travel += speed * dt
   }
-  world.update(dt, travel, camera.position)
   for (const s of stops) s.group.position.z = travel - (s.group.userData.index ?? 0) * STOP_GAP
   updateCrossing(dt)
+  const yieldAtZebra = kind === 'zebra' && crosswalkStop() - travel < 16
+  const stopTraffic = !crossed && !free && (crossing.stopsTraffic || yieldAtZebra)
+  world.update(dt, travel, camera.position, stopTraffic ? crosswalk : undefined)
   bus.update(dt, speed, accel)
   people.update(dt, phase === 'stopped' || phase === 'leaving', view(stopIndex).group, world.winter)
+  if (world.winter) world.updateFootprints(travel, [...crossing.roots, ...people.roots])
   sound.setEngine(speed / VMAX)
   faceFor = Math.max(0, faceFor - dt)
   if (face !== (faceFor > 0 ? 1 : 0)) {
@@ -340,6 +375,7 @@ function showPicker() {
 }
 
 function play() {
+  last = performance.now()
   started = true
   ui.start.hidden = true
   ui.controls.hidden = ui.dash.hidden = ui.mute.hidden = ui.home.hidden = ui.winter.hidden = false
@@ -371,7 +407,6 @@ async function choose(card: HTMLElement) {
   const id = card.dataset.bus as BusId
   sound.unlock()
   sound.setVehicle(id)
-  if (matchMedia('(pointer: coarse)').matches && !document.fullscreenElement) void goFullscreen()
   if (bus?.id !== id) {
     loading = true
     card.classList.add('loading')
@@ -388,12 +423,63 @@ async function choose(card: HTMLElement) {
   }
   play()
 }
-async function goFullscreen() {
-  try {
-    await document.documentElement.requestFullscreen()
-    await (screen.orientation as unknown as { lock(o: string): Promise<void> }).lock('landscape')
-  } catch { /* iPhone has neither */ }
+const fullscreen = $('fullscreen')
+const fullscreenHint = $('fullscreen-hint')
+const touchInput = matchMedia('(any-pointer: coarse)')
+const standalone = matchMedia('(display-mode: standalone)')
+const installedFullscreen = matchMedia('(display-mode: fullscreen)')
+const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void }
+const fullscreenDocument = document as Document & {
+  webkitFullscreenElement?: Element
+  webkitExitFullscreen?: () => void
 }
+
+function fullscreenActive() {
+  return Boolean(document.fullscreenElement || fullscreenDocument.webkitFullscreenElement)
+}
+
+function updateFullscreen() {
+  const active = fullscreenActive()
+  fullscreen.hidden = !touchInput.matches || (!active && (standalone.matches || installedFullscreen.matches))
+  fullscreen.classList.toggle('active', active)
+  fullscreen.title = active ? 'Выйти из полного экрана' : 'На весь экран'
+  fullscreen.setAttribute('aria-label', fullscreen.title)
+  fullscreenHint.hidden = true
+}
+
+fullscreen.addEventListener('click', async () => {
+  if (!fullscreenHint.hidden) {
+    fullscreenHint.hidden = true
+    return
+  }
+  try {
+    if (fullscreenActive()) {
+      if (document.exitFullscreen) await document.exitFullscreen()
+      else fullscreenDocument.webkitExitFullscreen?.()
+    } else {
+      if (document.fullscreenEnabled) await root.requestFullscreen({ navigationUI: 'hide' })
+      else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen()
+      else {
+        fullscreenHint.textContent = 'Для игры без вкладок добавьте игру на экран «Домой» через меню браузера и откройте её с иконки.'
+        fullscreenHint.hidden = false
+        return
+      }
+      try {
+        await (screen.orientation as unknown as { lock(o: string): Promise<void> }).lock('landscape')
+      } catch { /* orientation lock is optional */ }
+    }
+  } catch {
+    fullscreenHint.textContent = 'Браузер заблокировал переключение полного экрана.'
+    fullscreenHint.hidden = false
+  }
+})
+document.addEventListener('pointerdown', e => {
+  if (!fullscreen.contains(e.target as Node)) fullscreenHint.hidden = true
+})
+for (const event of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(event, updateFullscreen)
+for (const query of [touchInput, standalone, installedFullscreen]) query.addEventListener('change', updateFullscreen)
+updateFullscreen()
+
 for (const card of ui.start.querySelectorAll<HTMLElement>('[data-bus]')) {
   card.querySelector('.route')!.textContent = routeOf(card.dataset.bus as BusId)
   card.addEventListener('click', () => void choose(card))
@@ -401,11 +487,12 @@ for (const card of ui.start.querySelectorAll<HTMLElement>('[data-bus]')) {
 
 // ---------- loop ----------
 let last = 0, slow = 0
+document.addEventListener('visibilitychange', () => { last = performance.now() })
 function frame(now: number) {
   const raw = (now - last) / 1000
   last = now
   const dt = Math.min(raw, 0.05)
-  if (dt > 0 && started) step(dt)
+  if (dt > 0 && started && !document.hidden) step(dt, raw)
   updateUi()
   renderer.render(scene, camera)
   // Too slow for this phone: lower the resolution, not the frame rate.
