@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { Footprints } from './footprints'
 import { Snowfall } from './snowfall'
 import { Character, KINDS, type Kind } from './characters'
 import { walkingCompanions } from './crossing'
@@ -442,6 +443,12 @@ export class World {
   }))
   private dummy = new THREE.Object3D();
   private walkers = this.createWalkers()
+  private sidewalkRoots = this.walkers.flatMap(w => w.members.map(m => m.character.root))
+  private footprints = new Footprints()
+
+  updateFootprints(travel: number, others: THREE.Object3D[]) {
+    this.footprints.update([...this.sidewalkRoots, ...others], travel)
+  }
 
   private createWalkers() {
     const kinds = [...SIDEWALK_KINDS]
@@ -472,6 +479,7 @@ export class World {
   }
 
   constructor() {
+    this.group.add(this.footprints)
     this.buildGround();
 
     const variants = BUILDINGS.map((s, i) => makeBuilding(s, 100 + i * 7));
@@ -608,6 +616,7 @@ export class World {
       this.snow = new Snowfall()
       this.group.add(this.snow)
     }
+    if (!enabled) this.footprints.reset()
     if (this.snow) this.snow.visible = enabled
     for (const { mesh, summer, winter } of this.seasonal) mesh.material = enabled ? winter : summer
   }

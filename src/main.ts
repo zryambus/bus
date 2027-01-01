@@ -251,6 +251,7 @@ function step(dt: number) {
   world.update(dt, travel, camera.position, stopTraffic ? crosswalk : undefined)
   bus.update(dt, speed, accel)
   people.update(dt, phase === 'stopped' || phase === 'leaving', view(stopIndex).group, world.winter)
+  if (world.winter) world.updateFootprints(travel, [...crossing.roots, ...people.roots])
   sound.setEngine(speed / VMAX)
   faceFor = Math.max(0, faceFor - dt)
   if (face !== (faceFor > 0 ? 1 : 0)) {
